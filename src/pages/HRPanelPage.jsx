@@ -47,6 +47,15 @@ import {
 
 const EXECUTIVE_POSITIONS = new Set(["ceo", "founder", "cfo", "coo", "cto", "director", "admin"]);
 const HR_POSITIONS = new Set(["hr_executive", "hr_manager", "hr_supervisor"]);
+const SUPERVISOR_POSITIONS = new Set(["tl", "project_lead", "deputy_manager", "manager", "department_head"]);
+
+function deriveRoleFromPosition(pos) {
+  if (pos === "admin") return "admin";
+  if (EXECUTIVE_POSITIONS.has(pos)) return "executive";
+  if (HR_POSITIONS.has(pos)) return "hr";
+  if (SUPERVISOR_POSITIONS.has(pos)) return "manager";
+  return "employee";
+}
 
 const POSITIONS = [
   { value: "fresher", label: "Fresher" },
@@ -108,7 +117,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
     designation: "Frontend Developer",
     employment_type: "full_time",
     date_of_joining: new Date().toISOString().slice(0, 10),
-    shift: "regular",
+    shift: "day",
     work_mode: "onsite",
     monthly_salary: "30000",
     assigned_tl_id: "",
@@ -797,7 +806,10 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 <label className="block font-bold text-slate-700 mb-1">Position Level *</label>
                 <select
                   value={staffForm.position}
-                  onChange={(e) => setStaffForm({ ...staffForm, position: e.target.value })}
+                  onChange={(e) => {
+                    const pos = e.target.value;
+                    setStaffForm({ ...staffForm, position: pos, role: deriveRoleFromPosition(pos) });
+                  }}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
                 >
                   {POSITIONS.filter((p) => {
@@ -946,7 +958,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                   onChange={(e) => setStaffForm({ ...staffForm, shift: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
                 >
-                  <option value="regular">Regular Shift (9:00 AM – 5:00 PM)</option>
+                  <option value="day">Regular Shift (9:00 AM – 5:00 PM)</option>
                   <option value="evening">Evening Shift (5:00 PM – 1:00 AM)</option>
                   <option value="night">Night Shift (1:00 AM – 9:00 AM)</option>
                 </select>
@@ -960,7 +972,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 >
                   <option value="onsite">On-Site (Strict Office)</option>
                   <option value="hybrid">Hybrid Mode</option>
-                  <option value="wfh">Work From Home (WFH)</option>
+                  <option value="remote">Work From Home (WFH)</option>
                 </select>
               </div>
 
