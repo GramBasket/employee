@@ -71,9 +71,9 @@ export default function VirtualIdCardPage({ profile, token = "" }) {
         <div className="bg-gradient-to-br from-slate-950 via-brand-900 to-indigo-700 px-6 py-4 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
             <img
-              src="/logo.png"
+              src="/logononame.png"
               alt="GramBasket"
-              className="h-10 w-10 rounded-xl bg-white p-1 object-contain"
+              className="h-10 w-10 object-contain shrink-0"
             />
             <div>
               <div className="text-sm font-extrabold tracking-tight">GRAMBASKET PVT. LTD.</div>
@@ -170,7 +170,7 @@ export default function VirtualIdCardPage({ profile, token = "" }) {
               target="_blank"
               rel="noreferrer"
               title="Open Public ID Verification Page"
-              className="p-1.5 rounded-2xl border-2 border-slate-200 bg-white shrink-0 shadow-sm hover:border-brand-400 transition"
+              className="p-1.5 rounded-2xl border-2 qr-paper shrink-0 shadow-sm hover:border-brand-400 transition"
             >
               {qrDataUrl ? (
                 <img

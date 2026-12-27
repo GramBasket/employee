@@ -1138,7 +1138,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
               />
             </div>
-            <button type="submit" className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">
+            <button type="submit" className="px-4 py-2 rounded-xl bg-slate-900 dark:bg-brand-600 dark:hover:bg-brand-700 text-white text-xs font-bold">
               Filter
             </button>
           </form>
@@ -1523,7 +1523,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 placeholder="Holiday Name (e.g. Sankranti / Republic Day)"
                 className="px-3 py-1.5 rounded-xl border border-slate-300 flex-1 min-w-[200px]"
               />
-              <button type="submit" className="px-4 py-1.5 rounded-xl bg-slate-900 text-white font-bold">
+              <button type="submit" className="px-4 py-1.5 rounded-xl bg-slate-900 dark:bg-brand-600 dark:hover:bg-brand-700 text-white font-bold">
                 Add Holiday
               </button>
             </form>

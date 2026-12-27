@@ -9,6 +9,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { fetchPublicVerifyId } from "../services/api";
+import ThemeToggle from "../components/ThemeToggle";
 
 export default function PublicVerifyIdPage({ code }) {
   const [loading, setLoading] = useState(true);
@@ -35,25 +36,32 @@ export default function PublicVerifyIdPage({ code }) {
   }, [code]);
 
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-slate-950 via-brand-900 to-indigo-950 flex flex-col justify-between">
-      <header className="bg-slate-950/70 backdrop-blur border-b border-slate-800 px-4 sm:px-6 h-16 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+    <div className="min-h-screen w-full bg-gradient-to-br from-indigo-50 via-slate-50 to-emerald-50 dark:from-slate-950 dark:via-brand-900 dark:to-indigo-950 flex flex-col justify-between transition-colors duration-300">
+      <header className="bg-white/85 dark:bg-slate-950/75 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <img
-            src="/logo.png"
+            src="/logononame.png"
             alt="GramBasket"
-            className="h-9 w-9 rounded-lg bg-white p-1 object-contain"
+            className="h-9 w-9 object-contain shrink-0"
           />
-          <div>
-            <div className="text-sm font-extrabold text-white">GramBasket Private Limited</div>
-            <div className="text-[11px] text-indigo-300">Official Digital ID Card Verification</div>
+          <div className="min-w-0">
+            <div className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+              GramBasket Private Limited
+            </div>
+            <div className="text-[11px] text-brand-700 dark:text-indigo-300 truncate">
+              Official Digital ID Card Verification
+            </div>
           </div>
         </div>
-        <a
-          href="/"
-          className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition"
-        >
-          Employee Portal Login
-        </a>
+        <div className="flex items-center gap-2 shrink-0">
+          <ThemeToggle compact />
+          <a
+            href="/"
+            className="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 dark:bg-white/10 dark:hover:bg-white/20 text-white text-xs font-bold transition"
+          >
+            Employee Portal Login
+          </a>
+        </div>
       </header>
 
       <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
@@ -175,7 +183,7 @@ export default function PublicVerifyIdPage({ code }) {
         </div>
       </main>
 
-      <footer className="bg-slate-950/90 border-t border-slate-800 px-4 py-3 text-[11px] text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-1">
+      <footer className="bg-white/80 dark:bg-slate-950/90 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-4 py-3 text-[11px] text-slate-600 dark:text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-1">
         <div>© 2026 GramBasket Private Limited • CIN: U47912AP2025PTC120233</div>
         <div>HR Verification: hr@grambasket.in • Made in Palnadu</div>
       </footer>

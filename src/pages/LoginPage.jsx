@@ -17,6 +17,7 @@ import {
   XCircle,
 } from "lucide-react";
 import TurnstileWidget from "../components/TurnstileWidget";
+import ThemeToggle from "../components/ThemeToggle";
 import {
   employeeForgotPassword,
   employeeLogin,
@@ -287,24 +288,27 @@ export default function LoginPage({ onSuccess }) {
   };
 
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-slate-950 via-brand-900 to-indigo-950 flex flex-col justify-between">
+    <div className="min-h-screen w-full bg-gradient-to-br from-indigo-50 via-slate-50 to-emerald-50 dark:from-slate-950 dark:via-indigo-950 dark:to-slate-900 flex flex-col justify-between transition-colors duration-300">
       <div className="flex-1 flex items-center justify-center p-4 py-8">
-        <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
+        <div className="w-full max-w-md glass-surface rounded-3xl shadow-2xl overflow-hidden animate-scaleIn">
           {/* Header */}
-          <div className="px-6 py-5 bg-slate-50 border-b border-slate-200 flex items-center gap-3">
-            <img
-              src="/logo.png"
-              alt="GramBasket"
-              className="h-11 w-11 rounded-xl object-contain bg-white border border-slate-200 p-1"
-            />
-            <div>
-              <h1 className="text-lg font-extrabold text-slate-900">
-                GramBasket <span className="text-brand-600">Employee Hub</span>
-              </h1>
-              <p className="text-xs text-slate-500">
-                Single Portal • Role, Position &amp; Department Based Access
-              </p>
+          <div className="px-5 py-4 bg-white/75 dark:bg-slate-900/75 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-700/60 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/logononame.png"
+                alt="GramBasket"
+                className="h-10 w-10 object-contain shrink-0"
+              />
+              <div className="min-w-0">
+                <h1 className="text-base font-extrabold text-slate-900 dark:text-white leading-tight truncate">
+                  GramBasket <span className="text-brand-600 dark:text-indigo-400">Employee Hub</span>
+                </h1>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  Single Portal • Role &amp; Department Access
+                </p>
+              </div>
             </div>
+            <ThemeToggle compact />
           </div>
 
           <div className="p-6 space-y-5">
@@ -798,7 +802,7 @@ export default function LoginPage({ onSuccess }) {
         </div>
       </div>
 
-      <footer className="bg-slate-950/90 border-t border-slate-800 px-4 py-3 text-[11px] text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-1">
+      <footer className="bg-white/80 dark:bg-slate-950/90 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-4 py-3 text-[11px] text-slate-600 dark:text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-1">
         <div>© 2026 GramBasket Private Limited • CIN: U47912AP2025PTC120233</div>
         <div>Official HR: hr@grambasket.in • Made in Palnadu</div>
       </footer>

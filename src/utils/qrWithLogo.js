@@ -35,7 +35,7 @@ export async function generateBrandedVerifyQrDataUrl(verifyUrl, size = 280) {
     ctx.drawImage(qrImg, 0, 0, size, size);
 
     try {
-      const logoImg = await loadImg("/logo.png");
+      const logoImg = await loadImg("/logononame.png");
       const padSize = Math.round(size * 0.24);
       const logoSize = Math.round(size * 0.19);
       const px = Math.round((size - padSize) / 2);

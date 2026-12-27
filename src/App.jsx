@@ -36,6 +36,7 @@ import {
   Monitor,
   PanelLeftClose,
   PanelLeftOpen,
+  Phone,
   Play,
   Shield,
   User,
@@ -55,6 +56,8 @@ import {
 } from "./services/api";
 import { downloadOfficialPayslipPdf } from "./utils/pdfGenerators";
 import LoginPage from "./pages/LoginPage";
+import ThemeToggle from "./components/ThemeToggle";
+import { AttendanceConfirmModal, BreakPickerModal } from "./components/AttendanceModals";
 import FirstLoginPasswordPage from "./pages/FirstLoginPasswordPage";
 import OnboardingProfilePage from "./pages/OnboardingProfilePage";
 import VirtualIdCardPage from "./pages/VirtualIdCardPage";
@@ -78,6 +81,7 @@ const TAB_TO_PATH = {
   work_logs: "/work-logs",
   leaves: "/leaves",
   payouts: "/payouts",
+  officials: "/officials",
   profile: "/profile",
   manager_team: "/manager/team",
   hr_admin_accounts: "/hr/admin-accounts",
@@ -100,6 +104,26 @@ const AUTH_GATE_PATHS = new Set([
   "/first-login-password",
   "/onboarding",
 ]);
+
+function getGreetingBannerText() {
+  const hr = new Date().getHours();
+  if (hr < 12) return "Good morning — wishing you a focused and productive day ahead.";
+  if (hr < 17) return "Good afternoon — hope your day is going smoothly.";
+  return "Good evening — hope you are wrapping up your day well.";
+}
+
+function formatClockTime(iso, fallback = "--:--") {
+  if (!iso) return fallback;
+  try {
+    return new Date(iso).toLocaleTimeString("en-IN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    });
+  } catch {
+    return fallback;
+  }
+}
 
 export default function App() {
   const location = useLocation();
@@ -195,6 +219,11 @@ export default function App() {
   // Payslip Modal
   const [payslipModal, setPayslipModal] = useState(null);
 
+  // Check-In / Check-Out SVG Confirmation Modal & Break Picker Modal
+  const [confirmModal, setConfirmModal] = useState(null); // "check_in" | "re_check_in" | "check_out"
+  const [breakModalOpen, setBreakModalOpen] = useState(false);
+  const [liveBreakSecs, setLiveBreakSecs] = useState(0);
+
   const loadWorkspace = async (tk = token) => {
     if (!tk) return;
     setLoading(true);
@@ -266,6 +295,23 @@ export default function App() {
     window.addEventListener("gbt:employee-unauthorized", onUnauth);
     return () => window.removeEventListener("gbt:employee-unauthorized", onUnauth);
   }, [navigate]);
+
+  useEffect(() => {
+    const todayAttRec = workspace?.today_attendance;
+    if (!todayAttRec?.is_on_break || !todayAttRec?.break_started_at) {
+      setLiveBreakSecs(0);
+      return undefined;
+    }
+    const updateElapsed = () => {
+      const startedMs = new Date(todayAttRec.break_started_at).getTime();
+      if (!Number.isNaN(startedMs)) {
+        setLiveBreakSecs(Math.max(0, Math.floor((Date.now() - startedMs) / 1000)));
+      }
+    };
+    updateElapsed();
+    const timer = setInterval(updateElapsed, 1000);
+    return () => clearInterval(timer);
+  }, [workspace?.today_attendance?.is_on_break, workspace?.today_attendance?.break_started_at]);
 
   const navigateToTab = (tabId) => {
     navigate(TAB_TO_PATH[tabId] || "/dashboard");
@@ -428,7 +474,20 @@ export default function App() {
   );
   const execSummary = workspace?.executive_summary || null;
 
-  const handleAttendanceAction = async (action) => {
+  const motivationalQuote = [
+    "✨ Small daily wins build extraordinary results.",
+    "🚀 Stay focused, take mindful breaks, and own your day!",
+    "🌿 Progress beats perfection — keep moving forward.",
+    "💡 Great work begins with clarity and a calm mind.",
+    "🌟 Your effort today shapes tomorrow's milestone!",
+  ][new Date().getHours() % 5];
+
+  const liveBreakTotalMins =
+    (todayAtt?.total_break_minutes || 0) +
+    (todayAtt?.is_on_break ? Math.floor(liveBreakSecs / 60) : 0);
+  const liveBreakRemSecs = todayAtt?.is_on_break ? liveBreakSecs % 60 : 0;
+
+  const handleAttendanceAction = async (action, extraPayload = {}) => {
     if (isMobileDevice) {
       alert(
         "Check-In and Check-Out are not allowed on mobile devices. Please log in from your office PC or laptop."
@@ -440,6 +499,7 @@ export default function App() {
       const res = await punchAttendance(token, {
         action,
         work_summary: attSummary,
+        ...extraPayload,
       });
       const record = res.record || res;
       if (res.calendar) setMonthCal(res.calendar);
@@ -453,6 +513,8 @@ export default function App() {
         ],
       }));
       setAttSummary("");
+      setConfirmModal(null);
+      setBreakModalOpen(false);
       if (res.detail && action === "check_in" && record?.is_late_checkin) {
         alert(res.detail);
       }
@@ -588,6 +650,7 @@ export default function App() {
           heading: "My Identity",
           items: [
             { id: "id_card", label: "Virtual ID Card", icon: CreditCard },
+            { id: "officials", label: "Assigned Officials", icon: UserCheck },
             { id: "profile", label: "My Profile", icon: User },
           ],
         },
@@ -629,6 +692,7 @@ export default function App() {
             { id: "leaves", label: "My Leaves", icon: CalendarDays },
             { id: "payouts", label: "Payslips", icon: IndianRupee },
             { id: "id_card", label: "Virtual ID Card", icon: CreditCard },
+            { id: "officials", label: "Assigned Officials", icon: UserCheck },
             { id: "profile", label: "My Profile", icon: User },
           ],
         },
@@ -658,6 +722,7 @@ export default function App() {
             { id: "leaves", label: "Leaves", icon: CalendarDays },
             { id: "payouts", label: "Payouts & Payslips", icon: IndianRupee },
             { id: "id_card", label: "Virtual ID Card", icon: CreditCard },
+            { id: "officials", label: "Assigned Officials", icon: UserCheck },
             { id: "profile", label: "My Profile", icon: User },
           ],
         },
@@ -680,6 +745,7 @@ export default function App() {
             { id: "leaves", label: "Leaves", icon: CalendarDays },
             { id: "payouts", label: "Payouts & Payslips", icon: IndianRupee },
             { id: "id_card", label: "Virtual ID Card", icon: CreditCard },
+            { id: "officials", label: "Assigned Officials", icon: UserCheck },
             { id: "profile", label: "My Profile", icon: User },
           ],
         },
@@ -707,34 +773,36 @@ export default function App() {
   };
 
   return (
-    <div className="h-screen w-full flex overflow-hidden bg-slate-50 text-slate-900">
+    <div className="h-screen w-full flex overflow-hidden bg-gradient-to-br from-indigo-100/70 via-slate-50/75 to-teal-100/70 dark:from-slate-950 dark:via-indigo-950/90 dark:to-slate-900 text-slate-900 dark:text-slate-100 transition-colors">
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-30 bg-slate-900/50 backdrop-blur-[1px] lg:hidden"
+          className="fixed inset-0 z-30 bg-slate-900/40 backdrop-blur-[2px] lg:hidden"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
-      {/* Pinned & Collapsible Left Sidebar (Full or Half-Width Icon Rail) */}
+      {/* Pinned & Collapsible Left Sidebar (Glassy Finish + Glassy Options in Light & Dark) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 h-full bg-slate-900 text-slate-100 flex flex-col justify-between transition-all duration-200 lg:static lg:translate-x-0 shrink-0 ${
+        className={`fixed inset-y-0 left-0 z-40 h-full bg-white/50 dark:bg-slate-950/55 backdrop-blur-2xl border-r border-white/75 dark:border-white/10 text-slate-800 dark:text-slate-100 shadow-[4px_0_28px_-10px_rgba(30,41,59,0.14)] flex flex-col justify-between transition-all duration-300 lg:static lg:translate-x-0 shrink-0 ${
           sidebarCollapsed ? "w-64 lg:w-20" : "w-64"
         } ${mobileMenuOpen ? "translate-x-0" : "-translate-x-full"}`}
       >
         <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
           <div
-            className={`h-16 border-b border-slate-800 flex items-center sticky top-0 bg-slate-900 z-10 ${
+            className={`h-16 border-b border-white/70 dark:border-white/10 flex items-center sticky top-0 bg-white/55 dark:bg-slate-950/60 backdrop-blur-2xl z-10 ${
               sidebarCollapsed ? "px-3 lg:justify-center justify-between" : "px-4 justify-between"
             }`}
           >
             <div className={`flex items-center gap-2.5 ${sidebarCollapsed ? "lg:hidden" : ""}`}>
               <img
-                src="/logo.png"
+                src="/logononame.png"
                 alt="GramBasket"
-                className="h-8 w-8 rounded-lg bg-white p-0.5 object-contain shrink-0"
+                className="h-9 w-9 object-contain shrink-0"
               />
               <div className="min-w-0">
-                <div className="text-sm font-extrabold leading-none truncate">GramBasket</div>
-                <div className="text-[10px] text-indigo-300 font-semibold mt-0.5 uppercase truncate">
+                <div className="text-sm font-extrabold leading-none truncate text-slate-900 dark:text-white">
+                  GramBasket
+                </div>
+                <div className="text-[10px] text-brand-600 dark:text-indigo-300 font-semibold mt-0.5 uppercase truncate">
                   {profile?.position_label || effectiveRole}
                 </div>
               </div>
@@ -744,7 +812,7 @@ export default function App() {
                 type="button"
                 onClick={toggleSidebarCollapsed}
                 title={sidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar to Half"}
-                className="hidden lg:inline-flex p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white transition"
+                className="hidden lg:inline-flex p-1.5 rounded-lg glass-option text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition"
               >
                 {sidebarCollapsed ? (
                   <PanelLeftOpen className="w-4 h-4" />
@@ -755,7 +823,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="lg:hidden p-1.5 rounded-lg hover:bg-slate-800"
+                className="lg:hidden p-1.5 rounded-lg glass-option text-slate-600 dark:text-slate-300"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -764,13 +832,13 @@ export default function App() {
 
           <div className="p-2.5 space-y-4">
             {navGroups.map((group) => (
-              <div key={group.heading} className="space-y-1">
+              <div key={group.heading} className="space-y-1.5">
                 {!sidebarCollapsed ? (
-                  <div className="px-3 text-[10px] font-extrabold uppercase tracking-wider text-slate-400 truncate">
+                  <div className="px-3 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
                     {group.heading}
                   </div>
                 ) : (
-                  <div className="hidden lg:block border-t border-slate-800 my-1.5" />
+                  <div className="hidden lg:block border-t border-white/60 dark:border-white/10 my-1.5" />
                 )}
                 {group.items.map((item) => {
                   const Icon = item.icon;
@@ -788,8 +856,8 @@ export default function App() {
                           : "px-3.5 gap-2.5"
                       } ${
                         active
-                          ? "bg-brand-600 text-white shadow-sm"
-                          : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                          ? "bg-gradient-to-r from-brand-600/95 to-indigo-600/95 backdrop-blur-md border border-white/35 text-white shadow-md shadow-brand-600/25"
+                          : "glass-option text-slate-700 dark:text-slate-200 hover:text-brand-700 dark:hover:text-white"
                       }`}
                     >
                       <Icon className="w-4 h-4 shrink-0" />
@@ -804,9 +872,9 @@ export default function App() {
           </div>
         </div>
 
-        <div className="p-3 border-t border-slate-800 space-y-2.5 shrink-0">
+        <div className="p-3 border-t border-white/70 dark:border-white/10 space-y-2.5 shrink-0">
           <div
-            className={`bg-slate-800/80 rounded-xl p-2.5 flex items-center gap-2.5 ${
+            className={`glass-option rounded-xl p-2.5 flex items-center gap-2.5 ${
               sidebarCollapsed ? "lg:justify-center" : ""
             }`}
           >
@@ -814,7 +882,7 @@ export default function App() {
               <img
                 src={profile.avatar_url}
                 alt={profile.full_name}
-                className="w-9 h-9 rounded-lg object-cover border border-slate-700 shrink-0"
+                className="w-9 h-9 rounded-lg object-cover border border-white/70 dark:border-slate-700 shrink-0"
               />
             ) : (
               <div className="w-9 h-9 rounded-lg bg-brand-600 text-white font-extrabold text-xs flex items-center justify-center shrink-0">
@@ -822,11 +890,13 @@ export default function App() {
               </div>
             )}
             <div className={`min-w-0 ${sidebarCollapsed ? "lg:hidden" : ""}`}>
-              <div className="text-xs font-bold truncate">{profile?.full_name}</div>
-              <div className="text-[11px] text-indigo-300 font-mono truncate">
+              <div className="text-xs font-bold truncate text-slate-900 dark:text-white">
+                {profile?.full_name}
+              </div>
+              <div className="text-[11px] text-brand-700 dark:text-indigo-300 font-mono truncate">
                 {profile?.employee_code}
               </div>
-              <div className="text-[10px] uppercase text-slate-400 truncate">
+              <div className="text-[10px] uppercase text-slate-500 dark:text-slate-400 truncate">
                 {profile?.position_label || effectiveRole}
               </div>
             </div>
@@ -835,7 +905,7 @@ export default function App() {
             type="button"
             title="Logout"
             onClick={handleLogout}
-            className="w-full px-3 py-2 rounded-xl bg-slate-800 hover:bg-rose-600/90 text-xs font-bold flex items-center justify-center gap-2 transition"
+            className="w-full px-3 py-2 rounded-xl glass-option text-slate-700 dark:text-slate-200 hover:bg-rose-600 hover:text-white hover:border-rose-500 dark:hover:bg-rose-600 text-xs font-bold flex items-center justify-center gap-2 transition"
           >
             <LogOut className="w-4 h-4 shrink-0" />
             <span className={sidebarCollapsed ? "lg:hidden" : ""}>Logout</span>
@@ -846,26 +916,27 @@ export default function App() {
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden">
         {/* Pinned Top Header */}
-        <header className="h-16 shrink-0 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-3 z-20">
+        <header className="h-16 shrink-0 bg-white/55 dark:bg-slate-950/55 backdrop-blur-2xl border-b border-white/75 dark:border-white/10 px-4 sm:px-6 flex items-center justify-between gap-3 z-20 transition-colors">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-xl border border-slate-200 text-slate-600"
+              className="lg:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div>
-              <h1 className="text-sm sm:text-base font-extrabold text-slate-900">
+              <h1 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                 {allNavItems.find((n) => n.id === resolvedTab)?.label || "Workspace"}
               </h1>
-              <p className="text-[11px] text-slate-500 hidden sm:block">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">
                 {profile?.designation} • {profile?.department} • {profile?.work_mode_label || "On-Site"}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            <ThemeToggle />
             <span className="px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold uppercase">
               {effectiveRole}
             </span>
@@ -880,28 +951,24 @@ export default function App() {
           <div className="min-h-full flex flex-col justify-between">
             <div className="w-full p-3 sm:p-5 space-y-5">
             {resolvedTab === "dashboard" && isHighLevel && (
-              <div className="space-y-6">
-                {/* Executive / Super Admin Command Banner (Attendance Exempt) */}
-                <div className="bg-gradient-to-r from-slate-900 via-brand-800 to-indigo-700 text-white rounded-2xl p-6 shadow-card flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div>
-                    <div className="text-xs font-bold uppercase tracking-wider text-indigo-200 flex items-center gap-1.5">
+              <div className="space-y-6 animate-slideUpFade">
+                {/* Executive / Super Admin Welcome Banner */}
+                <div className="relative overflow-hidden bg-gradient-to-br from-slate-900 via-brand-800 to-indigo-700 text-white rounded-3xl p-6 shadow-glass flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="pointer-events-none absolute -right-12 -top-12 h-44 w-44 rounded-full bg-white/10 blur-2xl" />
+                  <div className="relative">
+                    <p className="text-xs font-semibold text-indigo-200 flex items-center gap-1.5">
                       <Crown className="w-3.5 h-3.5 text-amber-300" />
-                      {profile?.position_label || profile?.designation} • {profile?.department}
-                    </div>
-                    <h2 className="text-2xl font-extrabold mt-1">
-                      Welcome, {profile?.full_name}
-                    </h2>
-                    <p className="text-xs text-indigo-100 mt-1">
-                      {profile?.is_superuser
-                        ? "Super Admin Authority: Full organizational control, C-Suite & HR account management, employee details & promotions."
-                        : "Executive Leadership Command: Organization-wide staff visibility, department insights, rank promotions & approvals."}
+                      {getGreetingBannerText()} • {motivationalQuote}
                     </p>
+                    <h2 className="text-2xl font-extrabold mt-1">
+                      Welcome, {profile?.full_name} 👋
+                    </h2>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <span className="px-3.5 py-2 rounded-xl bg-white/15 border border-white/25 text-xs font-extrabold inline-flex items-center gap-1.5">
+                  <div className="relative flex flex-wrap items-center gap-2 shrink-0">
+                    <span className="px-3.5 py-2 rounded-xl bg-white/15 backdrop-blur-md border border-white/25 text-xs font-extrabold inline-flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
-                      No Attendance Required (Leadership Exempt)
+                      Leadership Portal ✨
                     </span>
                   </div>
                 </div>
@@ -1059,55 +1126,81 @@ export default function App() {
             )}
 
             {resolvedTab === "dashboard" && !isHighLevel && (
-              <div className="space-y-5">
-                {/* Shift Check-In / Out & Time Rules Banner */}
-                <div className="bg-gradient-to-r from-brand-700 to-indigo-600 text-white rounded-2xl p-6 shadow-card flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-indigo-200">
-                      <span>
-                        {profile?.position_label || effectiveRole} • {profile?.department}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-white/15 text-white border border-white/25">
-                        {shiftWindow?.shift_label || profile?.shift_label || "Regular Shift (9:00 AM – 5:00 PM)"}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-100 border border-emerald-300/30">
-                        HR Work Mode: {shiftWindow?.assigned_work_mode_label || profile?.work_mode_label || "On-Site"}
-                      </span>
-                    </div>
-                    <h2 className="text-2xl font-extrabold mt-1">
-                      Welcome, {profile?.full_name}
-                    </h2>
-                    <p className="text-xs text-indigo-100 mt-1">
-                      {todayAtt?.check_in_at && !todayAtt?.check_out_at
-                        ? `Clocked in at ${new Date(todayAtt.check_in_at).toLocaleTimeString()}${
-                            todayAtt?.is_late_checkin && !todayAtt?.late_regularized_by_hr
-                              ? " • LATE CHECK-IN (Capped at Half Day unless HR approves Full Day)"
-                              : ""
-                          }`
-                        : todayAtt?.check_out_at
-                        ? `Shift Completed: ${todayAtt.status_label || todayAtt.status} (${todayAtt.hours_worked} hrs worked • Cannot re-check-in today)`
-                        : shiftWindow?.shift_ended
-                        ? "Your shift window has ended for today — attendance remains Absent."
-                        : shiftWindow?.before_open
-                        ? `Check-in opens 10 mins prior at ${
-                            shiftWindow?.early_open_at
-                              ? new Date(shiftWindow.early_open_at).toLocaleTimeString([], {
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                })
-                              : "shift start"
-                          }.`
-                        : "Opens 10m early • >=1m late = Half Day (HR approval for Full Day) • 8h Full Day | 5h Half Day | <3h Absent"}
+              <div className="space-y-5 animate-slideUpFade">
+                {/* Clean Glassy Welcome Banner: Greeting + Motivation, Name, Check-In/Out, Break Used & Actions */}
+                <div className="relative overflow-hidden bg-gradient-to-br from-brand-700 via-indigo-600 to-violet-700 dark:from-slate-900 dark:via-indigo-950 dark:to-brand-900 text-white rounded-3xl p-6 sm:p-7 shadow-glass border border-white/20 dark:border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                  <div className="pointer-events-none absolute -right-14 -top-14 h-52 w-52 rounded-full bg-white/10 blur-3xl animate-floatSlow" />
+                  <div className="pointer-events-none absolute -left-12 -bottom-16 h-44 w-44 rounded-full bg-emerald-400/15 blur-3xl" />
+
+                  <div className="relative space-y-2.5">
+                    <p className="text-xs font-semibold text-indigo-100/95 flex flex-wrap items-center gap-2">
+                      <span>{getGreetingBannerText()}</span>
+                      <span className="opacity-60">•</span>
+                      <span className="text-amber-200 font-bold">{motivationalQuote}</span>
                     </p>
+                    <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                      Welcome, {profile?.full_name} 👋
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-2.5 pt-0.5 text-xs">
+                      {shiftWindow?.is_week_off && (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-400/25 backdrop-blur-md border border-indigo-200/40 font-bold text-indigo-100">
+                          <CalendarDays className="w-3.5 h-3.5 text-indigo-200" />
+                          Week Off (Check-In / Check-Out Open)
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 backdrop-blur-md border border-white/20 font-semibold text-white">
+                        <Clock className="w-3.5 h-3.5 text-emerald-300" />
+                        <span>
+                          Check-In:{" "}
+                          <strong>
+                            {todayAtt?.check_in_at
+                              ? formatClockTime(todayAtt.check_in_at)
+                              : formatClockTime(shiftWindow?.start_at, "09:00 AM")}
+                          </strong>
+                        </span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 backdrop-blur-md border border-white/20 font-semibold text-white">
+                        <Clock className="w-3.5 h-3.5 text-indigo-200" />
+                        <span>
+                          Check-Out:{" "}
+                          <strong>
+                            {todayAtt?.check_out_at
+                              ? formatClockTime(todayAtt.check_out_at)
+                              : formatClockTime(shiftWindow?.end_at, "05:00 PM")}
+                          </strong>
+                        </span>
+                      </span>
+                      {(todayAtt?.is_on_break || (todayAtt?.total_break_minutes || 0) > 0) && (
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl backdrop-blur-md border font-semibold ${
+                            todayAtt?.is_on_break
+                              ? "bg-amber-400/25 border-amber-300/50 text-amber-100 animate-pulse"
+                              : "bg-white/15 border-white/20 text-white"
+                          }`}
+                        >
+                          <Coffee className="w-3.5 h-3.5 text-amber-300" />
+                          {todayAtt?.is_on_break ? (
+                            <span>
+                              On {todayAtt.active_break_label || "Break"}:{" "}
+                              <strong className="tabular-nums">
+                                {liveBreakTotalMins}m {String(liveBreakRemSecs).padStart(2, "0")}s
+                              </strong>
+                            </span>
+                          ) : (
+                            <span>
+                              Break Used: <strong>{todayAtt.total_break_minutes}m</strong>
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative flex flex-wrap items-center gap-2.5 shrink-0">
                     {isMobileDevice ? (
                       <div className="px-3.5 py-2.5 rounded-xl bg-rose-950/50 border border-rose-300/40 text-rose-100 text-xs font-bold inline-flex items-center gap-2 max-w-xs">
                         <Monitor className="w-4 h-4 shrink-0 text-rose-300" />
-                        <span>
-                          Desktop / PC Required: Check-In &amp; Check-Out are blocked on mobile devices.
-                        </span>
+                        <span>Check-In &amp; Check-Out require desktop login.</span>
                       </div>
                     ) : (
                       <>
@@ -1115,19 +1208,24 @@ export default function App() {
                           <button
                             type="button"
                             disabled={punching || shiftWindow?.before_open}
-                            onClick={() => handleAttendanceAction("check_in")}
-                            className="px-5 py-2.5 rounded-xl bg-white text-brand-700 font-extrabold text-xs shadow-sm hover:bg-indigo-50 disabled:opacity-50"
+                            onClick={() => setConfirmModal("check_in")}
+                            title={
+                              shiftWindow?.before_open && shiftWindow?.early_open_at
+                                ? `Check-in opens at ${formatClockTime(shiftWindow.early_open_at)}`
+                                : "Check in within your scheduled shift"
+                            }
+                            className="px-5 py-3 rounded-2xl bg-white text-brand-700 font-extrabold text-sm shadow-lg hover:bg-indigo-50 transition transform active:scale-95 disabled:opacity-50"
                           >
                             {punching
-                              ? "Recording..."
+                              ? "Checking In..."
                               : shiftWindow?.before_open
-                              ? "Opens 10m Before Shift"
-                              : "Check In Now (PC)"}
+                              ? `Opens ${formatClockTime(shiftWindow?.early_open_at)}`
+                              : "🚀 Check In"}
                           </button>
                         )}
                         {!todayAtt?.check_in_at && shiftWindow?.shift_ended && (
-                          <span className="px-3.5 py-2 rounded-xl bg-rose-500/20 border border-rose-300/40 text-rose-100 text-xs font-bold inline-flex items-center gap-1.5">
-                            <Lock className="w-3.5 h-3.5" /> Shift Ended — Absent
+                          <span className="px-4 py-2.5 rounded-xl bg-white/15 border border-white/25 text-rose-100 text-xs font-extrabold inline-flex items-center gap-1.5">
+                            <Lock className="w-3.5 h-3.5" /> Shift Window Ended
                           </span>
                         )}
                         {todayAtt?.check_in_at && !todayAtt?.check_out_at && (
@@ -1137,29 +1235,45 @@ export default function App() {
                                 type="button"
                                 disabled={punching}
                                 onClick={() => handleAttendanceAction("break_end")}
-                                className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs shadow-sm inline-flex items-center gap-1.5"
+                                className="px-4 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm shadow-lg transition transform active:scale-95 inline-flex items-center gap-1.5 disabled:opacity-50"
                               >
-                                <Play className="w-3.5 h-3.5" /> Resume Work
+                                <Play className="w-4 h-4" /> End Break
                               </button>
                             ) : (
                               <button
                                 type="button"
                                 disabled={punching}
-                                onClick={() => handleAttendanceAction("break_start")}
-                                className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white font-extrabold text-xs inline-flex items-center gap-1.5"
+                                onClick={() => setBreakModalOpen(true)}
+                                className="px-4 py-3 rounded-2xl bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/30 text-white font-extrabold text-sm shadow-md transition transform active:scale-95 inline-flex items-center gap-1.5 disabled:opacity-50"
                               >
-                                <Coffee className="w-3.5 h-3.5" /> Take Break
+                                <Coffee className="w-4 h-4 text-amber-300" /> Take Break
                               </button>
                             )}
                             <button
                               type="button"
                               disabled={punching}
-                              onClick={() => handleAttendanceAction("check_out")}
-                              className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white font-extrabold text-xs shadow-sm"
+                              onClick={() => setConfirmModal("check_out")}
+                              className="px-5 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-white font-extrabold text-sm shadow-lg transition transform active:scale-95 disabled:opacity-50"
                             >
-                              {punching ? "Closing..." : "Check Out Anytime"}
+                              {punching ? "Checking Out..." : "👋 Check Out"}
                             </button>
                           </>
+                        )}
+                        {todayAtt?.check_out_at && shiftWindow?.can_checkin_now && (
+                          <button
+                            type="button"
+                            disabled={punching}
+                            onClick={() => setConfirmModal("re_check_in")}
+                            className="px-5 py-3 rounded-2xl bg-white text-brand-700 font-extrabold text-sm shadow-lg hover:bg-indigo-50 transition transform active:scale-95 inline-flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            🔄 Check In Again
+                          </button>
+                        )}
+                        {todayAtt?.check_out_at && !shiftWindow?.can_checkin_now && (
+                          <span className="px-4 py-2.5 rounded-2xl bg-emerald-500/25 border border-emerald-300/40 text-emerald-50 text-xs font-extrabold inline-flex items-center gap-1.5">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+                            Checked Out ✓
+                          </span>
                         )}
                       </>
                     )}
@@ -1169,12 +1283,12 @@ export default function App() {
                 {/* Important Quick Links */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                   {[
-                    { tab: "attendance", label: "Attendance & Cal", icon: Clock, cls: "text-emerald-700 bg-emerald-50 border-emerald-200" },
-                    { tab: "tickets", label: "Raise Ticket", icon: LifeBuoy, cls: "text-indigo-700 bg-indigo-50 border-indigo-200" },
-                    { tab: "inbox", label: `Mails & Alerts${unreadBadge ? ` (${unreadBadge})` : ""}`, icon: Bell, cls: "text-amber-700 bg-amber-50 border-amber-200" },
-                    { tab: "leaves", label: "Apply Leave", icon: CalendarDays, cls: "text-purple-700 bg-purple-50 border-purple-200" },
-                    { tab: "payouts", label: "Payslips", icon: IndianRupee, cls: "text-brand-700 bg-brand-50 border-brand-200" },
-                    { tab: "id_card", label: "Virtual ID Card", icon: CreditCard, cls: "text-slate-700 bg-slate-100 border-slate-200" },
+                    { tab: "attendance", label: "Attendance & Cal", emoji: "⏱️", icon: Clock, cls: "glass-surface glass-hover text-emerald-700 dark:text-emerald-300 border-emerald-200/70 dark:border-emerald-500/25" },
+                    { tab: "tickets", label: "Raise Ticket", emoji: "🛟", icon: LifeBuoy, cls: "glass-surface glass-hover text-indigo-700 dark:text-indigo-300 border-indigo-200/70 dark:border-indigo-500/25" },
+                    { tab: "inbox", label: `Mails & Alerts${unreadBadge ? ` (${unreadBadge})` : ""}`, emoji: "📬", icon: Bell, cls: "glass-surface glass-hover text-amber-700 dark:text-amber-300 border-amber-200/70 dark:border-amber-500/25" },
+                    { tab: "leaves", label: "Apply Leave", emoji: "🗓️", icon: CalendarDays, cls: "glass-surface glass-hover text-purple-700 dark:text-purple-300 border-purple-200/70 dark:border-purple-500/25" },
+                    { tab: "payouts", label: "Payslips", emoji: "💸", icon: IndianRupee, cls: "glass-surface glass-hover text-brand-700 dark:text-indigo-300 border-brand-200/70 dark:border-indigo-500/25" },
+                    { tab: "id_card", label: "Virtual ID Card", emoji: "🪪", icon: CreditCard, cls: "glass-surface glass-hover text-slate-700 dark:text-slate-200 border-slate-200/70 dark:border-slate-700" },
                   ].map((ql) => {
                     const QIcon = ql.icon;
                     return (
@@ -1182,9 +1296,12 @@ export default function App() {
                         key={ql.tab}
                         type="button"
                         onClick={() => navigateToTab(ql.tab)}
-                        className={`p-3 rounded-2xl border text-left transition hover:shadow-sm ${ql.cls}`}
+                        className={`p-3.5 rounded-2xl border text-left ${ql.cls}`}
                       >
-                        <QIcon className="w-4 h-4 mb-1.5" />
+                        <div className="flex items-center justify-between mb-1.5">
+                          <QIcon className="w-4 h-4" />
+                          <span className="text-sm">{ql.emoji}</span>
+                        </div>
                         <div className="text-xs font-extrabold leading-tight">{ql.label}</div>
                       </button>
                     );
@@ -1194,63 +1311,47 @@ export default function App() {
                 {/* KPIs */}
                 <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
                   {[
-                    { label: "Full Days (Month)", value: workspace?.stats?.present_days_30d ?? 0, color: "text-emerald-600" },
-                    { label: "Half Days", value: workspace?.stats?.half_days_month ?? 0, color: "text-amber-600" },
-                    { label: "Approved OT Hours", value: `${workspace?.stats?.overtime_approved_hours ?? 0}h`, color: "text-brand-700" },
-                    { label: "Open Tickets", value: workspace?.stats?.open_tickets ?? 0, color: "text-indigo-600" },
-                    { label: "Unread Alerts", value: unreadBadge, color: "text-rose-600" },
+                    { label: "Full Days (Month)", emoji: "✅", value: workspace?.stats?.present_days_30d ?? 0, color: "text-emerald-600 dark:text-emerald-400" },
+                    { label: "Half Days", emoji: "🌤️", value: workspace?.stats?.half_days_month ?? 0, color: "text-amber-600 dark:text-amber-400" },
+                    { label: "Approved OT Hours", emoji: "⚡", value: `${workspace?.stats?.overtime_approved_hours ?? 0}h`, color: "text-brand-700 dark:text-indigo-400" },
+                    { label: "Open Tickets", emoji: "🎫", value: workspace?.stats?.open_tickets ?? 0, color: "text-indigo-600 dark:text-indigo-300" },
+                    { label: "Unread Alerts", emoji: "🔔", value: unreadBadge, color: "text-rose-600 dark:text-rose-400" },
                   ].map((k) => (
-                    <div key={k.label} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-card">
-                      <div className="text-[11px] font-semibold text-slate-500">{k.label}</div>
-                      <div className={`text-2xl font-extrabold mt-1 ${k.color}`}>{k.value}</div>
+                    <div key={k.label} className="glass-surface glass-hover rounded-2xl p-4">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                        <span>{k.label}</span>
+                        <span>{k.emoji}</span>
+                      </div>
+                      <div className={`text-2xl font-extrabold mt-1 tabular-nums ${k.color}`}>{k.value}</div>
                     </div>
                   ))}
                 </div>
 
-                {/* Reporting & Assigned HR Chain */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-card flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div className="font-extrabold text-slate-900">Your Assigned Support &amp; Reporting Chain:</div>
-                  <div className="flex flex-wrap gap-2">
-                    <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold">
-                      TL: <strong>{profile?.assigned_tl_name || "Unassigned"}</strong>
-                    </span>
-                    <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold">
-                      Deputy Mgr: <strong>{profile?.assigned_deputy_manager_name || "Unassigned"}</strong>
-                    </span>
-                    <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-700 font-semibold">
-                      Manager: <strong>{profile?.manager_name || profile?.reporting_manager || "—"}</strong>
-                    </span>
-                    <span className="px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold">
-                      Assigned HR: <strong>{profile?.assigned_hr_name || "HR Desk"}</strong>
-                    </span>
-                  </div>
-                </div>
-
                 {/* Recent Tickets & Recent Notifications / Mails */}
                 <div className="grid lg:grid-cols-2 gap-5">
-                  <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-card space-y-3">
+                  <div className="glass-surface rounded-2xl p-5 space-y-3">
                     <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-                        <LifeBuoy className="w-4 h-4 text-brand-600" /> Recent Tickets
+                      <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                        <LifeBuoy className="w-4 h-4 text-brand-600 dark:text-indigo-400" /> Recent Tickets
                       </h3>
                       <button
                         type="button"
                         onClick={() => navigateToTab("tickets")}
-                        className="text-xs font-bold text-brand-600 hover:underline"
+                        className="text-xs font-bold text-brand-600 dark:text-indigo-400 hover:underline"
                       >
-                        Manage Tickets
+                        Manage Tickets →
                       </button>
                     </div>
                     {(workspace?.tickets || []).slice(0, 4).map((t) => (
                       <div
                         key={t.id}
-                        className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs"
+                        className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 flex items-center justify-between gap-2 text-xs transition hover:border-brand-400"
                       >
                         <div className="min-w-0">
-                          <div className="font-bold text-slate-900 truncate">
-                            <span className="font-mono text-brand-700">{t.ticket_number}</span> • {t.subject}
+                          <div className="font-bold text-slate-900 dark:text-white truncate">
+                            <span className="font-mono text-brand-700 dark:text-indigo-300">{t.ticket_number}</span> • {t.subject}
                           </div>
-                          <div className="text-[11px] text-slate-500">
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
                             With: {t.current_handler_name || t.assigned_hr_name || "HR Desk"}
                           </div>
                         </div>
@@ -1260,21 +1361,21 @@ export default function App() {
                       </div>
                     ))}
                     {(workspace?.tickets || []).length === 0 && (
-                      <p className="text-xs text-slate-400">No tickets submitted yet.</p>
+                      <p className="text-xs text-slate-400">✨ All clear — no tickets submitted yet.</p>
                     )}
                   </div>
 
-                  <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-card space-y-3">
+                  <div className="glass-surface rounded-2xl p-5 space-y-3">
                     <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-                        <Mail className="w-4 h-4 text-amber-600" /> Notifications &amp; Official Mails
+                      <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                        <Mail className="w-4 h-4 text-amber-600 dark:text-amber-400" /> Notifications &amp; Official Mails
                       </h3>
                       <button
                         type="button"
                         onClick={() => navigateToTab("inbox")}
-                        className="text-xs font-bold text-brand-600 hover:underline"
+                        className="text-xs font-bold text-brand-600 dark:text-indigo-400 hover:underline"
                       >
-                        Open Inbox
+                        Open Inbox →
                       </button>
                     </div>
                     {(workspace?.notifications || []).slice(0, 3).map((n) => (
@@ -1313,159 +1414,21 @@ export default function App() {
 
             {resolvedTab === "id_card" && <VirtualIdCardPage profile={profile} token={token} />}
 
-            {resolvedTab === "attendance" && (
+            {resolvedTab === "attendance" && (() => {
+              const selectedDay =
+                (monthCal?.days || []).find((d) => d.date === attReqForm.date) || null;
+              return (
               <div className="space-y-6 text-xs">
-                {/* Today Check-In / Break / Check-Out + Classification Rules */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-card space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h2 className="text-base font-extrabold text-slate-900">
-                        Today&apos;s Shift Check-In &amp; Break Tracker
-                      </h2>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        <strong>{shiftWindow?.shift_label || profile?.shift_label || "Regular Shift (9:00 AM – 5:00 PM)"}</strong> • Opens <strong>10m early</strong> •{" "}
-                        <strong>&ge;1m late</strong> caps at Half Day (needs HR approval for Full Day) •{" "}
-                        <strong>8h+</strong> Full Day • <strong>5h+</strong> Half Day • <strong>&lt;3h</strong> Absent.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {todayAtt?.is_late_checkin && (
-                        <span
-                          className={`px-3 py-1 rounded-full border font-bold ${
-                            todayAtt.late_regularized_by_hr
-                              ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                              : "bg-amber-50 border-amber-200 text-amber-800"
-                          }`}
-                        >
-                          {todayAtt.late_regularized_by_hr
-                            ? "Late Punch Regularized by HR"
-                            : "Late Check-In (Half-Day Cap)"}
-                        </span>
-                      )}
-                      {todayAtt?.is_on_break && (
-                        <span className="px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-bold">
-                          Currently On Break ({todayAtt.total_break_minutes || 0}m logged)
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-semibold text-slate-600 mb-1">
-                        Assigned Work Mode (HR Controlled)
-                      </label>
-                      <div className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-slate-800 flex items-center justify-between gap-2">
-                        <span>
-                          {shiftWindow?.assigned_work_mode_label || profile?.work_mode_label || "On-Site"}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => navigateToTab("tickets")}
-                          className="text-[10px] text-brand-600 hover:underline font-extrabold"
-                        >
-                          Request WFH
-                        </button>
-                      </div>
-                      {profile?.next_shift && profile?.next_shift_effective_date && (
-                        <div className="text-[10px] text-indigo-700 font-semibold mt-1">
-                          Scheduled shift: {profile.next_shift} from {profile.next_shift_effective_date}
-                        </div>
-                      )}
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block font-semibold text-slate-600 mb-1">Work Summary Note</label>
-                      <input
-                        type="text"
-                        value={attSummary}
-                        onChange={(e) => setAttSummary(e.target.value)}
-                        placeholder="Daily focus or shift handover notes..."
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                  </div>
-
-                  {isMobileDevice ? (
-                    <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-start gap-3">
-                      <Monitor className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-                      <div>
-                        <div className="font-extrabold text-xs">
-                          Desktop / PC Login Required for Check-In &amp; Check-Out
-                        </div>
-                        <p className="text-[11px] text-rose-700 mt-0.5">
-                          Mobile check-in and check-out are disabled by company security policy. Use your office PC or laptop to punch attendance.
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap items-center gap-3">
-                      {!todayAtt?.check_in_at && !shiftWindow?.shift_ended && (
-                        <button
-                          type="button"
-                          disabled={punching || shiftWindow?.before_open}
-                          onClick={() => handleAttendanceAction("check_in")}
-                          className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold disabled:opacity-50"
-                        >
-                          {shiftWindow?.before_open ? "Check-In Opens 10m Early" : "Check In Now (PC)"}
-                        </button>
-                      )}
-                      {!todayAtt?.check_in_at && shiftWindow?.shift_ended && (
-                        <span className="px-3.5 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold inline-flex items-center gap-1.5">
-                          <AlertTriangle className="w-4 h-4" />
-                          Shift window ended — cannot punch in today (marked Absent).
-                        </span>
-                      )}
-                      {todayAtt?.check_in_at && !todayAtt?.check_out_at && (
-                        <>
-                          {todayAtt.is_on_break ? (
-                            <button
-                              type="button"
-                              disabled={punching}
-                              onClick={() => handleAttendanceAction("break_end")}
-                              className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold inline-flex items-center gap-1.5"
-                            >
-                              <Play className="w-4 h-4" /> Resume From Break
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={punching}
-                              onClick={() => handleAttendanceAction("break_start")}
-                              className="px-5 py-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-800 hover:bg-amber-100 font-bold inline-flex items-center gap-1.5"
-                            >
-                              <Coffee className="w-4 h-4" /> Take Break
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={punching}
-                            onClick={() => handleAttendanceAction("check_out")}
-                            className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-                          >
-                            Check Out Now
-                          </button>
-                        </>
-                      )}
-                      {todayAtt?.check_out_at && (
-                        <span className="px-3.5 py-2 rounded-xl bg-slate-100 border border-slate-200 font-bold text-slate-700 inline-flex items-center gap-1.5">
-                          <Lock className="w-3.5 h-3.5 text-slate-500" />
-                          Day Completed: {todayAtt.status_label || todayAtt.status} ({todayAtt.hours_worked} hrs • Break: {todayAtt.total_break_minutes || 0}m) — Cannot re-check-in today
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Monthly Calendar (Left) + Detailed Counts/OT & Correction Request (Right) */}
+                {/* Monthly Calendar (Left) + Summary Sidebar (Right) */}
                 <div className="grid lg:grid-cols-12 gap-5 items-start">
-                  <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-card space-y-3">
+                  <div className="lg:col-span-7 glass-surface rounded-2xl p-4 sm:p-5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <h3 className="text-sm font-extrabold text-slate-900">
+                        <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
                           Monthly Attendance Calendar
                         </h3>
-                        <p className="text-[11px] text-slate-500">
-                          Click any day to request correction.
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Click any day to inspect attendance &amp; hours. Sat &amp; Sun are Week Offs (check-in / check-out supported if working).
                         </p>
                       </div>
                       <input
@@ -1546,14 +1509,14 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Side Summary Breakdown + Employee Attendance Correction Request */}
+                  {/* Month Summary Sidebar */}
                   <div className="lg:col-span-5 space-y-4">
-                    <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-card space-y-3">
+                    <div className="glass-surface rounded-2xl p-4 sm:p-5 space-y-3">
                       <div className="flex items-center justify-between">
-                        <h3 className="text-sm font-extrabold text-slate-900">
+                        <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
                           Month Summary ({monthCal?.month || attMonth})
                         </h3>
-                        <span className="text-[11px] font-bold text-slate-500">
+                        <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
                           Total Logged: {monthCal?.summary?.total_hours ?? 0}h
                         </span>
                       </div>
@@ -1613,126 +1576,39 @@ export default function App() {
                       </div>
                     </div>
 
-                    <form
-                      onSubmit={handleSubmitAttReq}
-                      className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-card space-y-3"
-                    >
-                      <h3 className="text-sm font-extrabold text-slate-900">
-                        Send Attendance Request to HR
-                      </h3>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">Date *</label>
-                          <input
-                            type="date"
-                            required
-                            value={attReqForm.date}
-                            onChange={(e) => setAttReqForm({ ...attReqForm, date: e.target.value })}
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">Requested Status *</label>
-                          <select
-                            value={attReqForm.requested_status}
-                            onChange={(e) =>
-                              setAttReqForm({ ...attReqForm, requested_status: e.target.value })
-                            }
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                          >
-                            <option value="present">Full Day (Present)</option>
-                            <option value="half_day">Half Day</option>
-                            <option value="wfh">Work From Home</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">Check-In Time</label>
-                          <input
-                            type="time"
-                            value={attReqForm.requested_check_in}
-                            onChange={(e) =>
-                              setAttReqForm({ ...attReqForm, requested_check_in: e.target.value })
-                            }
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                          />
-                        </div>
-                        <div>
-                          <label className="block font-semibold text-slate-700 mb-1">Check-Out Time</label>
-                          <input
-                            type="time"
-                            value={attReqForm.requested_check_out}
-                            onChange={(e) =>
-                              setAttReqForm({ ...attReqForm, requested_check_out: e.target.value })
-                            }
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block font-semibold text-slate-700 mb-1">Reason for Correction *</label>
-                        <textarea
-                          rows={2}
-                          required
-                          value={attReqForm.reason}
-                          onChange={(e) => setAttReqForm({ ...attReqForm, reason: e.target.value })}
-                          placeholder="Forgot check-out / field visit / biometric issue..."
-                          className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={savingAttReq}
-                        className="w-full py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold"
-                      >
-                        {savingAttReq ? "Sending..." : "Submit Request to HR"}
-                      </button>
-                    </form>
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-card space-y-3">
-                  <h3 className="text-sm font-extrabold text-slate-900">
-                    My Attendance Regularization Requests
-                  </h3>
-                  {(workspace?.attendance_requests || []).length === 0 ? (
-                    <p className="text-slate-400">No attendance correction requests submitted yet.</p>
-                  ) : (
-                    <div className="grid sm:grid-cols-2 gap-2.5">
-                      {(workspace?.attendance_requests || []).map((req) => (
-                        <div
-                          key={req.id}
-                          className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-2"
-                        >
-                          <div>
-                            <div className="font-bold text-slate-900">
-                              {req.date} •{" "}
-                              <span className="uppercase text-brand-700">{req.requested_status}</span>
-                            </div>
-                            <div className="text-slate-600">{req.reason}</div>
-                            {req.review_note && (
-                              <div className="text-[11px] text-indigo-700 font-semibold mt-0.5">
-                                HR Note: {req.review_note}
-                              </div>
-                            )}
-                          </div>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                              req.status === "approved"
-                                ? "bg-emerald-50 text-emerald-700"
-                                : req.status === "rejected"
-                                ? "bg-rose-50 text-rose-700"
-                                : "bg-amber-50 text-amber-700"
-                            }`}
-                          >
-                            {req.status}
+                    {selectedDay && (
+                      <div className="glass-surface rounded-2xl p-4 sm:p-5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                            Selected Day: {selectedDay.date}
+                          </h4>
+                          <span className="px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-700 text-[10px] font-bold uppercase">
+                            {selectedDay.label || selectedDay.status}
                           </span>
                         </div>
-                      ))}
-                    </div>
-                  )}
+                        <div className="grid grid-cols-2 gap-2.5 pt-1">
+                          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <div className="text-[10px] font-bold uppercase text-slate-500">Logged Hours</div>
+                            <div className="text-sm font-extrabold text-slate-900 mt-0.5">
+                              {selectedDay.hours_worked || 0}h
+                            </div>
+                          </div>
+                          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                            <div className="text-[10px] font-bold uppercase text-slate-500">Overtime</div>
+                            <div className="text-sm font-extrabold text-slate-900 mt-0.5">
+                              {selectedDay.overtime_approved && selectedDay.overtime_approved_hours > 0
+                                ? `+${selectedDay.overtime_approved_hours}h`
+                                : "0h"}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {resolvedTab === "work_logs" && (
               <WorkLogsPage
@@ -2238,6 +2114,110 @@ export default function App() {
               />
             )}
 
+            {resolvedTab === "officials" && (() => {
+              const assignedOfficials = Array.isArray(profile?.assigned_officials)
+                ? profile.assigned_officials
+                : [];
+              return (
+                <div className="space-y-5 text-xs">
+                  <div className="glass-surface rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-brand-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                        <UserCheck className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+                          Assigned Officials
+                        </h2>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Your assigned HR, Reporting Manager, and Team Lead contacts.
+                        </p>
+                      </div>
+                    </div>
+                    <span className="px-3 py-1 rounded-full glass-option font-bold text-slate-700 dark:text-slate-200">
+                      {assignedOfficials.length} Assigned
+                    </span>
+                  </div>
+
+                  {assignedOfficials.length === 0 ? (
+                    <div className="glass-surface rounded-2xl p-10 text-center text-slate-500 dark:text-slate-400 space-y-2">
+                      <Users className="w-8 h-8 mx-auto opacity-45" />
+                      <div className="font-bold text-sm text-slate-700 dark:text-slate-200">
+                        No Assigned Officials Linked Yet
+                      </div>
+                      <p className="text-[11px]">
+                        Only your assigned HR, Manager, or Team Lead will appear here once configured.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {assignedOfficials.map((off) => (
+                        <div
+                          key={off.id}
+                          className="glass-surface glass-hover rounded-2xl p-5 space-y-4"
+                        >
+                          <div className="flex items-center gap-3.5">
+                            {off.avatar_url ? (
+                              <img
+                                src={off.avatar_url}
+                                alt={off.full_name}
+                                className="w-14 h-14 rounded-2xl object-cover border border-white/80 dark:border-slate-700 shrink-0 shadow-sm"
+                              />
+                            ) : (
+                              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-brand-600 to-indigo-600 text-white font-extrabold text-base flex items-center justify-center shrink-0 shadow-sm">
+                                {(off.full_name || "GB").slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <span className="inline-block px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-700 text-[10px] font-extrabold uppercase tracking-wide mb-1">
+                                {off.relation}
+                              </span>
+                              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                                {off.full_name}
+                              </h3>
+                              <div className="font-mono text-[11px] font-bold text-brand-700 dark:text-indigo-300 truncate">
+                                {off.employee_code}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2 pt-3 border-t border-slate-200/70 dark:border-slate-700/60">
+                            <div className="flex items-center gap-2.5 text-slate-700 dark:text-slate-200 min-w-0">
+                              <Mail className="w-4 h-4 text-brand-600 dark:text-indigo-300 shrink-0" />
+                              {off.email ? (
+                                <a
+                                  href={`mailto:${off.email}`}
+                                  className="truncate font-semibold hover:text-brand-700 dark:hover:text-indigo-300 hover:underline"
+                                  title={off.email}
+                                >
+                                  {off.email}
+                                </a>
+                              ) : (
+                                <span className="text-slate-400">Email not available</span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2.5 text-slate-700 dark:text-slate-200 min-w-0">
+                              <Phone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              {off.phone ? (
+                                <a
+                                  href={`tel:${off.phone}`}
+                                  className="truncate font-semibold hover:text-emerald-700 dark:hover:text-emerald-300 hover:underline"
+                                >
+                                  {off.phone}
+                                </a>
+                              ) : (
+                                <span className="text-slate-400">Phone number not available</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {hrSectionMap[resolvedTab] && (
               <HRPanelPage
                 token={token}
@@ -2247,13 +2227,13 @@ export default function App() {
             )}
           </div>
 
-            <footer className="mt-6 bg-white border-t border-slate-200 px-4 sm:px-6 py-3.5 text-[11px] text-slate-500 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-              <div>
-                © 2026 GramBasket Private Limited • CIN: U47912AP2025PTC120233 • Palnadu, AP
+            <footer className="mt-6 mx-4 sm:mx-6 mb-4 glass-surface rounded-2xl px-4 sm:px-6 py-3.5 text-[11px] text-slate-500 dark:text-slate-400 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+              <div className="flex items-center gap-2">
+                <span>© 2026 GramBasket Private Limited • CIN: U47912AP2025PTC120233 • Palnadu, AP</span>
               </div>
               <div>
                 Official HR Support:{" "}
-                <a href="mailto:hr@grambasket.in" className="font-bold text-brand-600 hover:underline">
+                <a href="mailto:hr@grambasket.in" className="font-bold text-brand-600 dark:text-indigo-400 hover:underline">
                   hr@grambasket.in
                 </a>{" "}
                 • Made in Palnadu
@@ -2262,6 +2242,33 @@ export default function App() {
           </div>
         </main>
       </div>
+
+      {/* Check-In / Re-Check-In / Check-Out Confirmation Modal with Meaningful SVGs */}
+      <AttendanceConfirmModal
+        open={Boolean(confirmModal)}
+        mode={confirmModal || "check_in"}
+        fullName={profile?.full_name || "Team Member"}
+        shiftLabel={shiftWindow?.shift_label || profile?.shift_label || "Regular Shift"}
+        checkInTime={todayAtt?.check_in_at ? formatClockTime(todayAtt.check_in_at) : ""}
+        breakUsedMinutes={
+          (todayAtt?.total_break_minutes || 0) +
+          (todayAtt?.is_on_break ? Math.floor(liveBreakSecs / 60) : 0)
+        }
+        busy={punching}
+        onCancel={() => !punching && setConfirmModal(null)}
+        onConfirm={() =>
+          handleAttendanceAction(confirmModal === "check_out" ? "check_out" : "check_in")
+        }
+      />
+
+      {/* Take Break Options Modal (Lunch, Tea, Snack, Custom) */}
+      <BreakPickerModal
+        open={breakModalOpen}
+        breakUsedMinutes={todayAtt?.total_break_minutes || 0}
+        busy={punching}
+        onCancel={() => !punching && setBreakModalOpen(false)}
+        onConfirm={(payload) => handleAttendanceAction("break_start", payload)}
+      />
 
       {/* Official Payslip Viewer Modal */}
       {payslipModal && (

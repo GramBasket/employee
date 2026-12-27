@@ -1,11 +1,13 @@
 import React, { useEffect, useRef } from "react";
 import { ShieldCheck } from "lucide-react";
+import { useTheme } from "../utils/theme";
 
 const SCRIPT_ID = "cf-turnstile-script";
 
 export default function TurnstileWidget({ siteKey, enabled, resetKey = 0, onVerify, onExpire }) {
   const containerRef = useRef(null);
   const widgetIdRef = useRef(null);
+  const { isDark } = useTheme();
 
   useEffect(() => {
     if (!enabled || !siteKey) return undefined;
@@ -24,7 +26,7 @@ export default function TurnstileWidget({ siteKey, enabled, resetKey = 0, onVeri
       }
       widgetIdRef.current = window.turnstile.render(containerRef.current, {
         sitekey: siteKey,
-        theme: "light",
+        theme: isDark ? "dark" : "light",
         callback: (token) => onVerify?.(token),
         "expired-callback": () => onExpire?.(),
         "error-callback": () => onExpire?.(),
@@ -61,14 +63,14 @@ export default function TurnstileWidget({ siteKey, enabled, resetKey = 0, onVeri
         widgetIdRef.current = null;
       }
     };
-  }, [enabled, siteKey, resetKey]);
+  }, [enabled, siteKey, resetKey, isDark]);
 
   if (!enabled || !siteKey) return null;
 
   return (
-    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-      <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
-        <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
+    <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
+      <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+        <ShieldCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
         Cloudflare Turnstile Security Check
       </div>
       <div ref={containerRef} className="min-h-[65px] flex items-center justify-center" />

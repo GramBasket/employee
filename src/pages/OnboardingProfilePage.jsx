@@ -12,6 +12,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { submitEmployeeOnboarding } from "../services/api";
+import ThemeToggle from "../components/ThemeToggle";
 
 export default function OnboardingProfilePage({ token, profile, onCompleted, onLogout }) {
   const [fullName, setFullName] = useState(profile?.full_name || "");
@@ -109,26 +110,29 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
   };
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 flex flex-col justify-between overflow-y-auto">
-      <header className="bg-white border-b border-slate-200 px-4 sm:px-6 h-16 flex items-center justify-between sticky top-0 z-20">
-        <div className="flex items-center gap-2.5">
-          <img src="/logo.png" alt="GramBasket" className="h-9 w-9 rounded-lg object-contain" />
-          <div>
-            <div className="text-sm font-extrabold text-slate-900">
+    <div className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 flex flex-col justify-between overflow-y-auto transition-colors duration-300">
+      <header className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sticky top-0 z-20">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img src="/logononame.png" alt="GramBasket" className="h-9 w-9 object-contain shrink-0" />
+          <div className="min-w-0">
+            <div className="text-sm font-extrabold text-slate-900 truncate">
               Complete Your Employee Onboarding
             </div>
-            <div className="text-[11px] text-slate-500">
+            <div className="text-[11px] text-slate-500 truncate">
               Employee ID: <strong className="font-mono text-brand-700">{profile?.employee_code}</strong> • {profile?.designation}
             </div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={onLogout}
-          className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-rose-50 hover:text-rose-600 inline-flex items-center gap-1.5"
-        >
-          <LogOut className="w-4 h-4" /> Logout
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <ThemeToggle compact />
+          <button
+            type="button"
+            onClick={onLogout}
+            className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-rose-50 hover:text-rose-600 inline-flex items-center gap-1.5"
+          >
+            <LogOut className="w-4 h-4" /> Logout
+          </button>
+        </div>
       </header>
 
       <main className="flex-1 w-full max-w-4xl mx-auto px-4 py-6">

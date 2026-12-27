@@ -103,6 +103,18 @@ function getExt(name = "") {
   return idx >= 0 ? name.slice(idx).toLowerCase() : "";
 }
 
+function getLocalWeekWindow() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const fmt = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const todayStr = fmt(now);
+  const day = now.getDay(); // 0=Sun..6=Sat
+  const diffToMon = day === 0 ? -6 : 1 - day;
+  const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMon);
+  const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+  return { todayStr, weekStartStr: fmt(mon), weekEndStr: fmt(sun) };
+}
+
 function classifyClientKind(name = "") {
   const ext = getExt(name);
   if ([".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"].includes(ext)) return "image";
@@ -133,6 +145,7 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
   const [teamSubTab, setTeamSubTab] = useState("verify_queue"); // verify_queue | assignments_board
 
   // Filters
+  const [weekScope, setWeekScope] = useState("this_week"); // this_week | all
   const [myTaskFilter, setMyTaskFilter] = useState("all");
   const [myTaskSearch, setMyTaskSearch] = useState("");
   const [teamVerifyFilter, setTeamVerifyFilter] = useState("pending");
@@ -276,31 +289,70 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
     ],
   };
 
-  // KPIs
+  // Weekly-Reset KPIs (Mon-Sun cycle, resets every Monday)
+  const localWeek = useMemo(() => getLocalWeekWindow(), []);
+  const weekStartStr = hub?.weekly_summary?.week_start || localWeek.weekStartStr;
+  const weekEndStr = hub?.weekly_summary?.week_end || localWeek.weekEndStr;
+  const todayStr = hub?.weekly_summary?.today || localWeek.todayStr;
+
+  const isInCurrentWeek = (dateStr) =>
+    Boolean(dateStr && dateStr >= weekStartStr && dateStr <= weekEndStr);
+
+  const myScopedReports = useMemo(
+    () => (weekScope === "this_week" ? myReports.filter((r) => isInCurrentWeek(r.date)) : myReports),
+    [myReports, weekScope, weekStartStr, weekEndStr]
+  );
+
   const kpis = useMemo(() => {
+    const ws = hub?.weekly_summary || {};
+    const tw = ws.team || {};
     const pendingStart = myAssignments.filter((a) => a.status === "assigned").length;
     const workingOnIt = myAssignments.filter((a) => a.status === "in_progress").length;
-    const myPendingVerify = myReports.filter((r) => r.verification_status === "pending").length;
-    const myVerified = myReports.filter((r) => r.verification_status === "verified").length;
+    const incompleteAssigned =
+      ws.incomplete_assigned ??
+      myAssignments.filter((a) =>
+        ["assigned", "in_progress", "changes_requested", "blocked"].includes(a.status)
+      ).length;
+    const completedToday =
+      ws.completed_today ??
+      myReports.filter((r) => r.date === todayStr && r.status === "completed").length;
+    const waitingApproval =
+      ws.waiting_approval ??
+      myReports.filter((r) => isInCurrentWeek(r.date) && r.verification_status === "pending").length;
+    const approvedWeek =
+      ws.approved_week ??
+      myReports.filter((r) => isInCurrentWeek(r.date) && r.verification_status === "verified").length;
 
-    const teamActive = teamAssignments.filter((a) =>
-      ["assigned", "in_progress", "submitted", "changes_requested", "blocked"].includes(a.status)
-    ).length;
-    const teamWorking = teamAssignments.filter((a) => a.status === "in_progress").length;
-    const teamPendingVerify = teamReports.filter((r) => r.verification_status === "pending").length;
-    const teamVerified = teamReports.filter((r) => r.verification_status === "verified").length;
+    const teamIncompleteAssigned =
+      tw.incomplete_assigned ??
+      teamAssignments.filter((a) =>
+        ["assigned", "in_progress", "changes_requested", "blocked"].includes(a.status)
+      ).length;
+    const teamCompletedToday =
+      tw.completed_today ??
+      teamReports.filter((r) => r.date === todayStr && r.status === "completed").length;
+    const teamPendingVerify =
+      tw.waiting_approval ??
+      teamReports.filter((r) => isInCurrentWeek(r.date) && r.verification_status === "pending").length;
+    const teamVerified =
+      tw.approved_week ??
+      teamReports.filter((r) => isInCurrentWeek(r.date) && r.verification_status === "verified").length;
 
     return {
       pendingStart,
       workingOnIt,
-      myPendingVerify,
-      myVerified,
-      teamActive,
-      teamWorking,
+      incompleteAssigned,
+      completedToday,
+      waitingApproval,
+      approvedWeek,
+      myPendingVerify: waitingApproval,
+      myVerified: approvedWeek,
+      teamIncompleteAssigned,
+      teamCompletedToday,
       teamPendingVerify,
       teamVerified,
     };
-  }, [myAssignments, myReports, teamAssignments, teamReports]);
+  }, [hub, myAssignments, myReports, teamAssignments, teamReports, todayStr, weekStartStr, weekEndStr]);
 
   const filteredMyAssignments = useMemo(() => {
     const q = myTaskSearch.trim().toLowerCase();
@@ -317,6 +369,7 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
   const filteredTeamReports = useMemo(() => {
     const q = teamSearch.trim().toLowerCase();
     return teamReports.filter((r) => {
+      if (weekScope === "this_week" && !isInCurrentWeek(r.date)) return false;
       if (teamVerifyFilter !== "all" && r.verification_status !== teamVerifyFilter) return false;
       if (teamEmployeeFilter !== "all" && String(r.employee) !== String(teamEmployeeFilter)) {
         return false;
@@ -816,33 +869,61 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
         </div>
       )}
 
-      {/* Enterprise Command Header */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-card flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1">
+      {/* Weekly Command Header */}
+      <div className="glass-surface rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-full bg-brand-50 border border-brand-200 text-brand-700 text-[10px] font-extrabold uppercase tracking-wider">
-              Enterprise Work Execution &amp; Verification
+              Weekly Work Log • Resets Every Monday
             </span>
-            {canAssign && (
-              <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold uppercase">
-                {profile?.position_label || "Lead"} • Assign &amp; Verify Authority
-              </span>
-            )}
+            <span className="px-2.5 py-0.5 rounded-full glass-option text-slate-700 dark:text-slate-200 text-[10px] font-bold">
+              Week: {weekStartStr} → {weekEndStr}
+            </span>
+            <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">
+              Approvers:{" "}
+              {profile?.assigned_officials?.length
+                ? profile.assigned_officials.map((o) => `${o.full_name} (${o.relation})`).join(", ")
+                : "Assigned HR / TL / Manager"}
+            </span>
           </div>
-          <h2 className="text-lg font-extrabold text-slate-900">
-            Work Assignments, Structured Reports &amp; Document Verification
+          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+            Work Assignments, Structured Work Reports &amp; Higher Official Approval
           </h2>
-          <p className="text-[11px] text-slate-500">
-            Start assigned work by marking <strong>Working On It</strong>, submit clean structured work reports with verified images, PDF, Word, PPT &amp; spreadsheets, and complete supervisor verification.
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Select your assigned task, write a full readable report on what you built/completed, attach documents or images, and submit to your assigned higher official for approval.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="inline-flex items-center p-1 rounded-xl glass-option">
+            <button
+              type="button"
+              onClick={() => setWeekScope("this_week")}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                weekScope === "this_week"
+                  ? "bg-brand-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
+              This Week
+            </button>
+            <button
+              type="button"
+              onClick={() => setWeekScope("all")}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                weekScope === "all"
+                  ? "bg-brand-600 text-white shadow-sm"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
+              All Weeks
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => loadHub(true)}
             disabled={refreshing}
-            className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 font-bold text-slate-700 inline-flex items-center gap-1.5"
+            className="px-3 py-2 rounded-xl glass-option font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
             Refresh
@@ -869,38 +950,38 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
         </div>
       </div>
 
-      {/* KPI Strip */}
+      {/* Weekly KPI Strip (Resets Every Monday) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         {(canAssign && activeTab === "team_desk"
           ? [
               {
-                label: "Active Team Tasks",
-                val: kpis.teamActive,
-                sub: `${teamAssignments.length} total assigned`,
-                cls: "text-slate-900",
-                icon: Briefcase,
-                iconCls: "bg-slate-100 text-slate-700",
+                label: "Team Incomplete Assigned",
+                val: kpis.teamIncompleteAssigned,
+                sub: "Open team tasks awaiting completion",
+                cls: "text-indigo-700",
+                icon: Layers,
+                iconCls: "bg-indigo-50 text-indigo-600",
               },
               {
-                label: "Working On It Now",
-                val: kpis.teamWorking,
-                sub: "In active execution",
+                label: "Completed Tasks Today",
+                val: kpis.teamCompletedToday,
+                sub: `Team completed on ${todayStr}`,
                 cls: "text-sky-700",
-                icon: Play,
+                icon: CheckCircle2,
                 iconCls: "bg-sky-50 text-sky-600",
               },
               {
-                label: "Pending Verification",
+                label: "Waiting Your Approval",
                 val: kpis.teamPendingVerify,
-                sub: "Reports awaiting sign-off",
+                sub: "Submitted this week pending sign-off",
                 cls: "text-amber-700",
-                icon: ClipboardCheck,
+                icon: Clock,
                 iconCls: "bg-amber-50 text-amber-600",
               },
               {
-                label: "Verified Reports",
+                label: "Approved Work (Week)",
                 val: kpis.teamVerified,
-                sub: "Approved deliverables",
+                sub: "Resets every Monday",
                 cls: "text-emerald-700",
                 icon: ShieldCheck,
                 iconCls: "bg-emerald-50 text-emerald-600",
@@ -908,33 +989,33 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
             ]
           : [
               {
-                label: "Assigned (Start Needed)",
-                val: kpis.pendingStart,
-                sub: "Mark Working On It to begin",
+                label: "Incomplete Assigned Work",
+                val: kpis.incompleteAssigned,
+                sub: `${kpis.pendingStart} not started • ${kpis.workingOnIt} working`,
                 cls: "text-indigo-700",
                 icon: Layers,
                 iconCls: "bg-indigo-50 text-indigo-600",
               },
               {
-                label: "Working On It",
-                val: kpis.workingOnIt,
-                sub: "Active tasks in progress",
+                label: "Completed Tasks Today",
+                val: kpis.completedToday,
+                sub: `Logged completed on ${todayStr}`,
                 cls: "text-sky-700",
-                icon: Play,
+                icon: CheckCircle2,
                 iconCls: "bg-sky-50 text-sky-600",
               },
               {
-                label: "Awaiting Verification",
-                val: kpis.myPendingVerify,
-                sub: "Submitted to TL / Manager",
+                label: "Waiting Approval",
+                val: kpis.waitingApproval,
+                sub: "Pending assigned official review",
                 cls: "text-amber-700",
                 icon: Clock,
                 iconCls: "bg-amber-50 text-amber-600",
               },
               {
-                label: "Verified Reports",
-                val: kpis.myVerified,
-                sub: "Approved by supervisor",
+                label: "Approved Work (This Week)",
+                val: kpis.approvedWeek,
+                sub: "Resets every Monday",
                 cls: "text-emerald-700",
                 icon: BadgeCheck,
                 iconCls: "bg-emerald-50 text-emerald-600",
@@ -945,10 +1026,10 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
           return (
             <div
               key={k.label}
-              className="bg-white rounded-2xl border border-slate-200 p-4 shadow-card flex items-start justify-between gap-3"
+              className="glass-surface glass-hover rounded-2xl p-4 flex items-start justify-between gap-3"
             >
               <div>
-                <div className="text-[11px] font-semibold text-slate-500">{k.label}</div>
+                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">{k.label}</div>
                 <div className={`text-2xl font-extrabold mt-1 ${k.cls}`}>{k.val}</div>
                 <div className="text-[10px] text-slate-400 mt-0.5">{k.sub}</div>
               </div>
@@ -961,13 +1042,13 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
       </div>
 
       {/* Main Segmented Tab Bar */}
-      <div className="flex flex-wrap items-center gap-2 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-card w-fit">
+      <div className="flex flex-wrap items-center gap-2 glass-surface p-1.5 rounded-2xl w-fit">
         <button
           type="button"
           onClick={() => setActiveTab("my_work")}
           className={`px-4 py-2 rounded-xl font-extrabold inline-flex items-center gap-2 transition ${
             activeTab === "my_work"
-              ? "bg-slate-900 text-white shadow-sm"
+              ? "bg-slate-900 dark:bg-brand-600 text-white shadow-sm"
               : "text-slate-600 hover:bg-slate-100"
           }`}
         >
@@ -1024,7 +1105,7 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
       {activeTab === "my_work" && (
         <div className="space-y-6">
           {/* Assigned Work Queue */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-card overflow-hidden">
+          <div className="glass-surface rounded-2xl overflow-hidden">
             <div className="p-5 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
@@ -1231,10 +1312,10 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
 
           {/* My Submitted Structured Work Reports */}
           <div className="grid lg:grid-cols-12 gap-5 items-start">
-            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-card overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                <h3 className="text-sm font-extrabold text-slate-900">
-                  My Work Reports ({myReports.length})
+            <div className="lg:col-span-5 glass-surface rounded-2xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200/70 flex items-center justify-between">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  {weekScope === "this_week" ? "This Week's Work Reports" : "All Work Reports"} ({myScopedReports.length})
                 </h3>
                 <button
                   type="button"
@@ -1248,12 +1329,14 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
                 </button>
               </div>
               <div className="divide-y divide-slate-100 max-h-[620px] overflow-y-auto">
-                {myReports.length === 0 ? (
+                {myScopedReports.length === 0 ? (
                   <div className="p-8 text-center text-slate-400">
-                    No structured work reports submitted yet.
+                    {weekScope === "this_week"
+                      ? `No work reports submitted this week (${weekStartStr} – ${weekEndStr}).`
+                      : "No structured work reports submitted yet."}
                   </div>
                 ) : (
-                  myReports.map((rep) => {
+                  myScopedReports.map((rep) => {
                     const isSel = activeInspectReport?.id === rep.id;
                     return (
                       <button
@@ -1325,7 +1408,7 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
       {/* ===================================================================== */}
       {activeTab === "compose" && (
         <form onSubmit={handleSubmitReport} className="grid lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200 shadow-card overflow-hidden">
+          <div className="lg:col-span-8 glass-surface rounded-2xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900">
@@ -1538,17 +1621,17 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
 
                 <div>
                   <label className="block font-bold text-slate-700 mb-1.5">
-                    Executive Summary &amp; Actions Performed *
+                    What Did You Do &amp; Build? (Full Work Report Write-Up) *
                   </label>
                   <textarea
-                    rows={4}
+                    rows={6}
                     required
                     value={reportForm.description}
                     onChange={(e) =>
                       setReportForm({ ...reportForm, description: e.target.value })
                     }
-                    placeholder="Clearly summarize the objective, methodology, systems touched, and outcomes achieved..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 leading-relaxed"
+                    placeholder="Write a clear report page: what task you worked on, what features/modules/fixes you built, how it works, test results, and key metrics..."
+                    className="w-full px-4 py-3 rounded-xl border border-slate-300 text-[13px] leading-relaxed"
                   />
                 </div>
 
@@ -1618,15 +1701,18 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
                   </div>
                   <div>
                     <label className="block font-bold text-slate-700 mb-1.5">
-                      Next Steps / Handover Plan (Optional)
+                      Mentions, Links &amp; Additional Notes (Optional)
                     </label>
                     <textarea
-                      rows={2}
+                      rows={3}
                       value={reportForm.next_steps}
                       onChange={(e) =>
-                        setReportForm({ ...reportForm, next_steps: e.target.value })
+                        setReportForm({
+                          ...reportForm,
+                          next_steps: e.target.value,
+                        })
                       }
-                      placeholder="Follow-up milestones or handover actions..."
+                      placeholder="Mention collaborators (@name), reference URLs/PRs, deployment notes, or follow-up steps..."
                       className="w-full px-3 py-2 rounded-xl border border-slate-300"
                     />
                   </div>
@@ -1772,7 +1858,7 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
 
           {/* Right Guidelines & Security Verification Panel */}
           <div className="lg:col-span-4 space-y-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-card space-y-3">
+            <div className="glass-surface rounded-2xl p-5 space-y-3">
               <h4 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
                 Enterprise Reporting Standards
@@ -1815,7 +1901,7 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
       {activeTab === "team_desk" && canAssign && (
         <div className="space-y-5">
           {/* Sub-navigation + Filter Bar */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-card flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="glass-surface rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -1995,7 +2081,7 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
                               className={`w-4 h-4 ${
                                 starVal <= verifyDraft.verification_rating
                                   ? "text-amber-400 fill-amber-400"
-                                  : "text-slate-300"
+                                  : "text-slate-300 dark:text-slate-600"
                               }`}
                             />
                           </button>
@@ -2554,11 +2640,11 @@ function ReportDossierCard({
 }) {
   if (!report) {
     return (
-      <div className="bg-white rounded-2xl border border-slate-200 p-10 shadow-card text-center text-slate-400 space-y-2">
+      <div className="glass-surface rounded-2xl p-10 text-center text-slate-400 space-y-2">
         <ClipboardList className="w-8 h-8 mx-auto opacity-40" />
-        <div className="font-bold text-slate-600">Select a Work Report to Inspect</div>
+        <div className="font-bold text-slate-600">Select a Work Report to Read</div>
         <p className="text-[11px]">
-          Click any report on the left to view its structured summary, deliverables, verified documents, and approval trail.
+          Click any report on the left to read the full structured work page, deliverables, mentions, attached documents/images, and official approval trail.
         </p>
       </div>
     );
@@ -2568,11 +2654,11 @@ function ReportDossierCard({
   const attachments = report.attachments || [];
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 shadow-card overflow-hidden">
-      {/* Dossier Header */}
-      <div className="p-5 border-b border-slate-200 bg-slate-50/80 space-y-3">
+    <div className="glass-surface rounded-2xl overflow-hidden">
+      {/* Executive Document Reader Header */}
+      <div className="p-6 border-b border-slate-200/70 bg-slate-50/70 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono font-extrabold text-brand-700 bg-brand-50 border border-brand-200 px-2.5 py-0.5 rounded-lg">
                 {report.report_code || `RPT-${report.id}`}
@@ -2588,27 +2674,38 @@ function ReportDossierCard({
                 {report.verification_status_label || report.verification_status}
               </span>
             </div>
-            <h3 className="text-base font-extrabold text-slate-900">{report.title}</h3>
+            <h3 className="text-lg font-extrabold text-slate-900 dark:text-white leading-snug">
+              {report.title}
+            </h3>
             <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-1">
               <span>
-                By <strong className="text-slate-800">{report.employee_name}</strong> (
+                Author: <strong className="text-slate-800">{report.employee_name}</strong> (
                 {report.employee_code})
               </span>
               <span>• Date: {report.date}</span>
-              <span>• Hours: {report.hours_spent}h</span>
-              <span>• Outcome: {report.status_label || report.status}</span>
+              <span>• Hours Logged: {report.hours_spent}h</span>
+              <span>• Status: {report.status_label || report.status}</span>
             </div>
           </div>
 
-          {isOwner && report.verification_status !== "verified" && onEdit && (
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={onEdit}
-              className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-bold text-slate-700 inline-flex items-center gap-1.5 shrink-0"
+              onClick={() => window.print()}
+              className="no-print px-3 py-1.5 rounded-xl glass-option font-bold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5"
             >
-              <Edit3 className="w-3.5 h-3.5" /> Edit / Resubmit
+              <FileText className="w-3.5 h-3.5" /> Print Page
             </button>
-          )}
+            {isOwner && report.verification_status !== "verified" && onEdit && (
+              <button
+                type="button"
+                onClick={onEdit}
+                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-bold text-slate-700 inline-flex items-center gap-1.5 shrink-0"
+              >
+                <Edit3 className="w-3.5 h-3.5" /> Edit / Resubmit
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Linked Assignment Bar + Progress */}
@@ -2644,25 +2741,25 @@ function ReportDossierCard({
         </div>
       </div>
 
-      {/* Structured Sections */}
-      <div className="p-5 space-y-5">
+      {/* Structured Document Body */}
+      <div className="p-6 space-y-5">
         <div className="space-y-1.5">
-          <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
-            Executive Summary
+          <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+            What Was Done &amp; Built
           </div>
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 leading-relaxed whitespace-pre-line">
-            {report.description || "No summary provided."}
+          <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200/80 text-[13px] text-slate-800 leading-relaxed whitespace-pre-line">
+            {report.description || "No detailed summary provided."}
           </div>
         </div>
 
         {deliverables.length > 0 && (
           <div className="space-y-2">
-            <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
               Key Deliverables Completed ({deliverables.length})
             </div>
-            <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+            <div className="rounded-xl border border-slate-200/80 divide-y divide-slate-100">
               {deliverables.map((line, idx) => (
-                <div key={idx} className="px-3.5 py-2.5 flex items-start gap-2.5">
+                <div key={idx} className="px-4 py-2.5 flex items-start gap-2.5 text-[12.5px]">
                   <span className="w-5 h-5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-extrabold text-[10px] flex items-center justify-center shrink-0 mt-0.5">
                     {idx + 1}
                   </span>
@@ -2676,19 +2773,23 @@ function ReportDossierCard({
         {(report.challenges_blockers || report.next_steps) && (
           <div className="grid sm:grid-cols-2 gap-3">
             {report.challenges_blockers && (
-              <div className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 space-y-1">
+              <div className="p-4 rounded-xl bg-rose-50/70 border border-rose-200 space-y-1">
                 <div className="text-[10px] font-extrabold uppercase text-rose-700">
                   Blockers &amp; Risks
                 </div>
-                <p className="text-rose-900 whitespace-pre-line">{report.challenges_blockers}</p>
+                <p className="text-[12.5px] text-rose-900 leading-relaxed whitespace-pre-line">
+                  {report.challenges_blockers}
+                </p>
               </div>
             )}
             {report.next_steps && (
-              <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200 space-y-1">
+              <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-200 space-y-1">
                 <div className="text-[10px] font-extrabold uppercase text-sky-700">
-                  Next Steps &amp; Handover
+                  Mentions, References &amp; Next Steps
                 </div>
-                <p className="text-sky-900 whitespace-pre-line">{report.next_steps}</p>
+                <p className="text-[12.5px] text-sky-900 leading-relaxed whitespace-pre-line">
+                  {report.next_steps}
+                </p>
               </div>
             )}
           </div>

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { employeeChangePassword } from "../services/api";
 import { getPasswordChecks, isStrongPassword } from "../utils/passwordPolicy";
+import ThemeToggle from "../components/ThemeToggle";
 
 export default function FirstLoginPasswordPage({ token, profile, onCompleted, onLogout }) {
   const [currentPassword, setCurrentPassword] = useState("");
@@ -55,9 +56,28 @@ export default function FirstLoginPasswordPage({ token, profile, onCompleted, on
   };
 
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-slate-950 via-brand-900 to-indigo-950 flex flex-col justify-between overflow-y-auto">
+    <div className="min-h-screen w-full bg-gradient-to-br from-indigo-50 via-slate-50 to-emerald-50 dark:from-slate-950 dark:via-indigo-950 dark:to-slate-900 flex flex-col justify-between overflow-y-auto transition-colors duration-300">
+      <header className="px-4 sm:px-6 h-16 bg-white/80 dark:bg-slate-950/80 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img
+            src="/logononame.png"
+            alt="GramBasket"
+            className="h-9 w-9 object-contain shrink-0"
+          />
+          <div className="min-w-0">
+            <div className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+              GramBasket Security Setup
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              First-Login Credential Update
+            </div>
+          </div>
+        </div>
+        <ThemeToggle compact />
+      </header>
+
       <div className="flex-1 flex items-center justify-center p-4 py-8">
-        <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
+        <div className="w-full max-w-md glass-surface rounded-3xl shadow-2xl overflow-hidden">
           <div className="px-6 py-5 bg-amber-50 border-b border-amber-200 flex items-start gap-3">
             <ShieldAlert className="w-6 h-6 text-amber-600 shrink-0 mt-0.5" />
             <div>
@@ -201,7 +221,7 @@ export default function FirstLoginPasswordPage({ token, profile, onCompleted, on
         </div>
       </div>
 
-      <footer className="bg-slate-950/90 border-t border-slate-800 px-4 py-3 text-[11px] text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-1">
+      <footer className="bg-white/80 dark:bg-slate-950/90 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-4 py-3 text-[11px] text-slate-600 dark:text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-1">
         <div>© 2026 GramBasket Private Limited • CIN: U47912AP2025PTC120233</div>
         <div>Official HR: hr@grambasket.in • Made in Palnadu</div>
       </footer>
