@@ -22,6 +22,7 @@ import {
   Crown,
   Download,
   ExternalLink,
+  Eye,
   FileText,
   GraduationCap,
   Inbox,
@@ -58,6 +59,10 @@ import { downloadOfficialPayslipPdf } from "./utils/pdfGenerators";
 import LoginPage from "./pages/LoginPage";
 import ThemeToggle from "./components/ThemeToggle";
 import { AttendanceConfirmModal, BreakPickerModal } from "./components/AttendanceModals";
+import EmployeeDetailModal, {
+  formatTimeShort,
+  getLiveStatusBadgeStyle,
+} from "./components/EmployeeDetailModal";
 import FirstLoginPasswordPage from "./pages/FirstLoginPasswordPage";
 import OnboardingProfilePage from "./pages/OnboardingProfilePage";
 import VirtualIdCardPage from "./pages/VirtualIdCardPage";
@@ -223,6 +228,8 @@ export default function App() {
   const [confirmModal, setConfirmModal] = useState(null); // "check_in" | "re_check_in" | "check_out"
   const [breakModalOpen, setBreakModalOpen] = useState(false);
   const [liveBreakSecs, setLiveBreakSecs] = useState(0);
+  const [execDetailEmpId, setExecDetailEmpId] = useState(null);
+  const [execRosterFilter, setExecRosterFilter] = useState("all");
 
   const loadWorkspace = async (tk = token) => {
     if (!tk) return;
@@ -1025,7 +1032,7 @@ export default function App() {
                 </div>
 
                 {/* Organization KPIs */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
                   {[
                     {
                       label: "Active Employees",
@@ -1038,11 +1045,21 @@ export default function App() {
                       color: "text-emerald-600",
                     },
                     {
+                      label: "On Break Now",
+                      value: execSummary?.on_break_now ?? 0,
+                      color: "text-amber-600",
+                    },
+                    {
+                      label: "On Leave Today",
+                      value: execSummary?.on_leave_today ?? 0,
+                      color: "text-purple-600",
+                    },
+                    {
                       label: "Pending Leaves / Att",
                       value:
                         (execSummary?.pending_leaves ?? 0) +
                         (execSummary?.pending_attendance_requests ?? 0),
-                      color: "text-amber-600",
+                      color: "text-rose-600",
                     },
                     {
                       label: "Monthly Payroll Pool",
@@ -1052,15 +1069,194 @@ export default function App() {
                   ].map((s) => (
                     <div
                       key={s.label}
-                      className="bg-white rounded-2xl border border-slate-200 p-5 shadow-card"
+                      className="bg-white rounded-2xl border border-slate-200 p-4 shadow-card"
                     >
-                      <div className="text-xs font-semibold text-slate-500">{s.label}</div>
-                      <div className={`text-2xl sm:text-3xl font-extrabold mt-1 ${s.color}`}>
+                      <div className="text-[11px] font-semibold text-slate-500">{s.label}</div>
+                      <div className={`text-xl sm:text-2xl font-extrabold mt-1 ${s.color}`}>
                         {s.value}
                       </div>
                     </div>
                   ))}
                 </div>
+
+                {/* Live Employee Status Monitor (All Employees: Photo, Phone, Mail, Check-In/Out, Break, Leaves) */}
+                {(() => {
+                  const roster = execSummary?.live_roster || [];
+                  const filteredRoster = roster.filter((emp) => {
+                    if (execRosterFilter === "all") return true;
+                    return emp.live_status?.state === execRosterFilter;
+                  });
+                  return (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-card space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                            <Users className="w-4 h-4 text-brand-600" />
+                            Live Employee Status Monitor ({roster.length})
+                          </h3>
+                          <p className="text-[11px] text-slate-500">
+                            Real-time Check-In, Check-Out, Breaks, Leaves &amp; Contact details across every employee. Click any person to inspect &amp; manage everything.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => navigateToTab("hr_staff")}
+                          className="px-3 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold"
+                        >
+                          Open Full Directory →
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5 text-[11px]">
+                        {[
+                          { key: "all", label: `All (${roster.length})` },
+                          { key: "checked_in", label: "Checked In" },
+                          { key: "on_break", label: "On Break" },
+                          { key: "checked_out", label: "Checked Out" },
+                          { key: "on_leave", label: "On Leave" },
+                          { key: "not_checked_in", label: "Not Checked In" },
+                        ].map((f) => (
+                          <button
+                            key={f.key}
+                            type="button"
+                            onClick={() => setExecRosterFilter(f.key)}
+                            className={`px-3 py-1 rounded-xl font-bold border transition ${
+                              execRosterFilter === f.key
+                                ? "bg-slate-900 dark:bg-brand-600 text-white border-slate-900"
+                                : "bg-slate-50 text-slate-700 border-slate-200 hover:border-brand-300"
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                              <th className="py-2.5 px-3">Employee</th>
+                              <th className="py-2.5 px-3">Phone &amp; Mail</th>
+                              <th className="py-2.5 px-3">Status</th>
+                              <th className="py-2.5 px-3">Check-In / Check-Out</th>
+                              <th className="py-2.5 px-3">Breaks / Leaves</th>
+                              <th className="py-2.5 px-3 text-right">Inspect</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {filteredRoster.length === 0 ? (
+                              <tr>
+                                <td colSpan={6} className="py-8 text-center text-slate-400">
+                                  No employees in this status filter.
+                                </td>
+                              </tr>
+                            ) : (
+                              filteredRoster.map((emp) => {
+                                const ls = emp.live_status || {};
+                                return (
+                                  <tr key={emp.id} className="hover:bg-slate-50/70">
+                                    <td className="py-2.5 px-3">
+                                      <button
+                                        type="button"
+                                        onClick={() => setExecDetailEmpId(emp.id)}
+                                        className="flex items-center gap-2.5 text-left group"
+                                      >
+                                        {emp.avatar_url ? (
+                                          <img
+                                            src={emp.avatar_url}
+                                            alt={emp.full_name}
+                                            className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0"
+                                          />
+                                        ) : (
+                                          <div className="w-9 h-9 rounded-xl bg-brand-600 text-white font-extrabold text-[11px] flex items-center justify-center shrink-0">
+                                            {(emp.full_name || "GB").slice(0, 2).toUpperCase()}
+                                          </div>
+                                        )}
+                                        <div>
+                                          <div className="font-bold text-slate-900 group-hover:text-brand-700 group-hover:underline">
+                                            {emp.full_name}
+                                          </div>
+                                          <div className="text-[10px] text-slate-500">
+                                            <span className="font-mono font-bold text-brand-700">
+                                              {emp.employee_code}
+                                            </span>{" "}
+                                            • {emp.position_label} • {emp.department}
+                                          </div>
+                                        </div>
+                                      </button>
+                                    </td>
+                                    <td className="py-2.5 px-3 space-y-0.5 text-[11px]">
+                                      <div className="flex items-center gap-1 text-slate-700">
+                                        <Mail className="w-3 h-3 text-brand-600 shrink-0" />
+                                        <a href={`mailto:${emp.email}`} className="hover:underline truncate max-w-[170px]">
+                                          {emp.email || "—"}
+                                        </a>
+                                      </div>
+                                      <div className="flex items-center gap-1 text-slate-700">
+                                        <Phone className="w-3 h-3 text-emerald-600 shrink-0" />
+                                        <a href={`tel:${emp.phone}`} className="hover:underline font-semibold">
+                                          {emp.phone || "—"}
+                                        </a>
+                                      </div>
+                                    </td>
+                                    <td className="py-2.5 px-3">
+                                      <span
+                                        className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold uppercase ${getLiveStatusBadgeStyle(
+                                          ls.state
+                                        )}`}
+                                      >
+                                        {ls.state_label || "—"}
+                                      </span>
+                                    </td>
+                                    <td className="py-2.5 px-3 text-[11px]">
+                                      <div>
+                                        In: <strong>{formatTimeShort(ls.check_in_at)}</strong> → Out:{" "}
+                                        <strong>
+                                          {ls.check_out_at
+                                            ? formatTimeShort(ls.check_out_at)
+                                            : ls.check_in_at
+                                            ? "Active"
+                                            : "—"}
+                                        </strong>
+                                      </div>
+                                      <div className="text-[10px] text-slate-400">
+                                        Logged: {ls.hours_worked || "0.00"}h • {emp.work_mode_label}
+                                      </div>
+                                    </td>
+                                    <td className="py-2.5 px-3 text-[11px]">
+                                      <div className="inline-flex items-center gap-1 text-amber-700 font-semibold">
+                                        <Coffee className="w-3 h-3" /> {ls.total_break_minutes || 0}m
+                                      </div>
+                                      {ls.pending_leaves_count > 0 && (
+                                        <div className="text-[10px] text-purple-700 font-bold">
+                                          {ls.pending_leaves_count} pending leave(s)
+                                        </div>
+                                      )}
+                                      {ls.today_leave && (
+                                        <div className="text-[10px] text-purple-700 font-semibold">
+                                          {ls.today_leave.leave_type} ({ls.today_leave.status})
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-right">
+                                      <button
+                                        type="button"
+                                        onClick={() => setExecDetailEmpId(emp.id)}
+                                        className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-brand-600 text-white font-bold text-[11px] inline-flex items-center gap-1"
+                                      >
+                                        <Eye className="w-3 h-3" /> View Details
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Department Breakdown & Rank Distribution */}
                 <div className="grid lg:grid-cols-2 gap-5">
@@ -2354,6 +2550,19 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+      {/* Executive Employee Full Detail Modal */}
+      {execDetailEmpId && (
+        <EmployeeDetailModal
+          token={token}
+          employeeId={execDetailEmpId}
+          onClose={() => setExecDetailEmpId(null)}
+          onEmployeeUpdated={() => loadWorkspace(token)}
+          onOpenShiftChain={() => {
+            setExecDetailEmpId(null);
+            navigateToTab("hr_staff");
+          }}
+        />
       )}
     </div>
   );

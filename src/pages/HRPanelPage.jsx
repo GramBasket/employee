@@ -3,12 +3,15 @@ import {
   ArrowRightLeft,
   CalendarPlus,
   Check,
+  Coffee,
   Copy,
   Edit3,
+  Eye,
   IndianRupee,
   LifeBuoy,
   Loader2,
   Mail,
+  Phone,
   RefreshCw,
   Search,
   Send,
@@ -16,6 +19,10 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import EmployeeDetailModal, {
+  formatTimeShort,
+  getLiveStatusBadgeStyle,
+} from "../components/EmployeeDetailModal";
 import {
   decideTicket,
   executivePromoteStaff,
@@ -82,6 +89,9 @@ const POSITIONS = [
 
 export default function HRPanelPage({ token, currentProfile, activeSection = "onboarding" }) {
   const [staff, setStaff] = useState([]);
+  const [liveSummary, setLiveSummary] = useState(null);
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [detailEmpId, setDetailEmpId] = useState(null);
   const [managers, setManagers] = useState([]);
   const [reportingOptions, setReportingOptions] = useState({
     tls: [],
@@ -225,6 +235,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
         hrFetchProfileRequests(token).catch(() => []),
       ]);
       setStaff(staffRes.staff);
+      setLiveSummary(staffRes.live_summary || null);
       setManagers(staffRes.managers);
       setReportingOptions(
         staffRes.reporting_options || {
@@ -670,7 +681,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       emp.position === "hr_supervisor";
     if (protectedTarget) return isSuperuserCaller;
     if (emp.role === "hr" || HR_POSITIONS.has(emp.position)) {
-      return isSuperuserCaller || currentProfile?.hr_tier === "hr_supervisor";
+      return isSuperuserCaller || Boolean(currentProfile?.is_high_level) || currentProfile?.hr_tier === "hr_supervisor";
     }
     return true;
   };
@@ -1119,8 +1130,64 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
             </div>
           </div>
         </div>
-      ) : activeSection === "staff" ? (
+      ) : activeSection === "staff" ? (() => {
+        const visibleStaff = staff.filter((emp) => {
+          if (statusFilter === "all") return true;
+          return (emp.live_status?.state || "not_checked_in") === statusFilter;
+        });
+        return (
         <div className="space-y-4">
+          {/* Scope & Live Status Summary Bar */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-card space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs">
+                <div className="font-extrabold text-slate-900">
+                  {isHrSupervisorOrExec
+                    ? "Organization-Wide Employee Directory & Live Status"
+                    : "Assigned Employees Directory & Live Status"}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {isHrSupervisorOrExec
+                    ? "Viewing every employee across all departments with live Check-In, Check-Out, Break, Leaves & full profile details."
+                    : "Strictly scoped to employees assigned to your HR desk. Click any employee to inspect full details."}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={loadData}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Refresh Live Status
+              </button>
+            </div>
+
+            {liveSummary && (
+              <div className="flex flex-wrap gap-2 text-[11px]">
+                {[
+                  { key: "all", label: `All (${liveSummary.total ?? staff.length})` },
+                  { key: "checked_in", label: `Checked In (${liveSummary.checked_in ?? 0})` },
+                  { key: "on_break", label: `On Break (${liveSummary.on_break ?? 0})` },
+                  { key: "checked_out", label: `Checked Out (${liveSummary.checked_out ?? 0})` },
+                  { key: "on_leave", label: `On Leave (${liveSummary.on_leave ?? 0})` },
+                  { key: "not_checked_in", label: `Not Checked In (${liveSummary.not_checked_in ?? 0})` },
+                ].map((pill) => (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => setStatusFilter(pill.key)}
+                    className={`px-3 py-1.5 rounded-xl font-bold border transition ${
+                      statusFilter === pill.key
+                        ? "bg-brand-600 text-white border-brand-600 shadow-sm"
+                        : "bg-slate-50 text-slate-700 border-slate-200 hover:border-brand-300"
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1134,7 +1201,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 type="text"
                 value={searchQ}
                 onChange={(e) => setSearchQ(e.target.value)}
-                placeholder="Search employee code, name, position or department..."
+                placeholder="Search code, name, email, phone, position or department..."
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs bg-white"
               />
             </div>
@@ -1143,127 +1210,146 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
             </button>
           </form>
 
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-card overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[11px]">
-                  <th className="py-3 px-4">Code</th>
-                  <th className="py-3 px-4">Name &amp; Contact</th>
-                  <th className="py-3 px-4">Position / Track</th>
-                  <th className="py-3 px-4">Manager &amp; PF/ESIC</th>
-                  <th className="py-3 px-4">Salary</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {staff.map((emp) => (
-                  <tr key={emp.id} className="hover:bg-slate-50/70">
-                    <td className="py-3 px-4 font-mono font-extrabold text-brand-700">
-                      {emp.employee_code}
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="font-bold text-slate-900">{emp.full_name}</div>
-                      <div className="text-[11px] text-slate-500">
-                        {emp.email} {emp.phone ? `• ${emp.phone}` : ""}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="font-semibold flex flex-wrap items-center gap-1.5">
-                        <span>{emp.position_label} ({emp.designation})</span>
-                        {emp.attendance_exempt && (
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-extrabold uppercase">
-                            No Att
-                          </span>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {visibleStaff.length === 0 ? (
+              <div className="col-span-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 py-12 text-center text-slate-400 text-xs">
+                No employees match the current filter.
+              </div>
+            ) : (
+              visibleStaff.map((emp) => {
+                const ls = emp.live_status || {};
+                const empEmail = emp.email || emp.work_email || "—";
+                const checkInText = formatTimeShort(ls.check_in_at);
+                const checkOutText = ls.check_out_at
+                  ? formatTimeShort(ls.check_out_at)
+                  : ls.check_in_at
+                  ? "Active"
+                  : "—";
+                const breakText = ls.is_on_break
+                  ? `${ls.total_break_minutes || 0}m+`
+                  : `${ls.total_break_minutes || 0}m`;
+
+                return (
+                  <button
+                    key={emp.id}
+                    type="button"
+                    onClick={() => setDetailEmpId(emp.id)}
+                    className="w-full text-left bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-brand-400 dark:hover:border-brand-500 p-4 shadow-card hover:shadow-md transition flex flex-col justify-between gap-3.5 group"
+                  >
+                    {/* Top: Profile Image, Name, Employee ID & Live Status */}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {emp.avatar_url ? (
+                          <img
+                            src={emp.avatar_url}
+                            alt={emp.full_name}
+                            className="w-12 h-12 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0 shadow-sm"
+                          />
+                        ) : (
+                          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-brand-600 to-indigo-600 text-white font-extrabold text-sm flex items-center justify-center shrink-0 shadow-sm">
+                            {(emp.full_name || "GB").slice(0, 2).toUpperCase()}
+                          </div>
                         )}
+                        <div className="min-w-0">
+                          <div className="font-extrabold text-sm text-slate-900 dark:text-white group-hover:text-brand-700 dark:group-hover:text-indigo-300 truncate">
+                            {emp.full_name}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded-md bg-brand-50 dark:bg-brand-500/15 text-brand-700 dark:text-indigo-300 font-mono font-extrabold text-[10px] border border-brand-200/70 dark:border-brand-500/30">
+                              {emp.employee_code}
+                            </span>
+                            {!emp.is_active && (
+                              <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[10px] uppercase">
+                                Suspended
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-[11px] text-slate-400">
-                        {emp.department} • {emp.employment_type_label || emp.role}
+
+                      <span
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold uppercase shrink-0 ${getLiveStatusBadgeStyle(
+                          ls.state
+                        )}`}
+                      >
+                        {ls.state_label || "Not Checked In"}
+                      </span>
+                    </div>
+
+                    {/* Middle: Email, Department & Position */}
+                    <div className="space-y-1.5 text-xs">
+                      <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 min-w-0">
+                        <Mail className="w-3.5 h-3.5 text-brand-600 dark:text-indigo-400 shrink-0" />
+                        <span className="truncate font-medium">{empEmail}</span>
                       </div>
-                      <div className="text-[10px] text-indigo-700 font-semibold mt-0.5">
-                        {emp.shift_label || emp.shift} • Mode: {emp.work_mode_label || emp.work_mode}
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="px-2.5 py-0.5 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 font-bold border border-indigo-200/60 dark:border-indigo-500/30">
+                          {emp.position_label || emp.position}
+                        </span>
+                        <span className="px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold border border-slate-200/70 dark:border-slate-700">
+                          {emp.department}
+                        </span>
                       </div>
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="text-[11px] text-slate-700">
-                        TL: <strong>{emp.assigned_tl_name || "—"}</strong> • Mgr:{" "}
-                        <strong>{emp.manager_name || emp.reporting_manager || "—"}</strong>
+                    </div>
+
+                    {/* Neat Check-In / Check-Out / Break Time Section */}
+                    <div className="grid grid-cols-3 gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-slate-400">
+                          Check In
+                        </div>
+                        <div className="text-xs font-extrabold text-slate-900 dark:text-white mt-0.5">
+                          {checkInText}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-slate-500">
-                        DepMgr: {emp.assigned_deputy_manager_name || "—"} • HR:{" "}
-                        <strong className="text-brand-700">{emp.assigned_hr_name || "—"}</strong>
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-slate-400">
+                          Check Out
+                        </div>
+                        <div className="text-xs font-extrabold text-slate-900 dark:text-white mt-0.5">
+                          {checkOutText}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-slate-400">
-                        {emp.pf_applicable ? "PF ✓" : "PF —"} • {emp.esic_applicable ? "ESIC ✓" : "ESIC —"}
+                      <div>
+                        <div className="text-[10px] font-bold uppercase text-slate-400">
+                          Break Time
+                        </div>
+                        <div className="text-xs font-extrabold text-amber-700 dark:text-amber-300 mt-0.5 inline-flex items-center gap-1">
+                          <Coffee className="w-3 h-3 shrink-0" />
+                          <span>{breakText}</span>
+                        </div>
                       </div>
-                    </td>
-                    <td className="py-3 px-4 font-semibold">₹{emp.monthly_salary}</td>
-                    <td className="py-3 px-4 text-right space-x-1 whitespace-nowrap">
-                      {emp.onboarding_email_status === "awaiting_ses_verification" && (
-                        <button
-                          type="button"
-                          onClick={() => handleDispatchVerifiedEmail(emp)}
-                          className="px-2 py-1 rounded-lg bg-amber-600 text-white font-bold text-[11px]"
-                        >
-                          Dispatch Mail
-                        </button>
-                      )}
-                      {(currentProfile?.is_high_level || isSuperuserCaller) && canEditTarget(emp) && (
-                        <button
-                          type="button"
-                          onClick={() => openPromoModal(emp)}
-                          className="px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px]"
-                        >
-                          Promote / Rank
-                        </button>
-                      )}
-                      {canEditTarget(emp) ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => openShiftWorkModeModal(emp)}
-                            className="px-2 py-1 rounded-lg bg-sky-50 text-sky-800 border border-sky-200 font-bold text-[11px]"
-                          >
-                            Shift / Chain
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleResendEmail(emp)}
-                            className="px-2 py-1 rounded-lg bg-brand-50 text-brand-700 font-bold text-[11px]"
-                          >
-                            Reset/Mail
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleResetMfa(emp)}
-                            className="px-2 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[11px]"
-                          >
-                            {emp.mfa_enabled ? "Reset MFA" : emp.mfa_exempt ? "No MFA" : "MFA Pending"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleActive(emp)}
-                            className={`px-2 py-1 rounded-lg font-bold text-[11px] ${
-                              emp.is_active
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                : "bg-rose-50 text-rose-700 border border-rose-200"
-                            }`}
-                          >
-                            {emp.is_active ? "Active" : "Suspended"}
-                          </button>
-                        </>
+                    </div>
+
+                    {/* Footer: Leave Notice (if any) & Open Detail Cue */}
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800 text-[11px]">
+                      {ls.today_leave ? (
+                        <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-800 border border-purple-200 font-bold truncate">
+                          Leave: {ls.today_leave.leave_type} ({ls.today_leave.status})
+                        </span>
+                      ) : ls.pending_leaves_count > 0 ? (
+                        <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-800 border border-purple-200 font-bold">
+                          {ls.pending_leaves_count} Pending Leave
+                        </span>
                       ) : (
-                        <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 font-bold text-[10px] uppercase">
-                          Super Admin Only
+                        <span className="text-slate-400 font-medium">
+                          {ls.hours_worked && Number(ls.hours_worked) > 0
+                            ? `${ls.hours_worked}h logged today`
+                            : "Tap for full details"}
                         </span>
                       )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      <span className="font-bold text-brand-600 dark:text-indigo-400 inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform shrink-0">
+                        <Eye className="w-3.5 h-3.5" /> View &amp; Manage
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
-      ) : activeSection === "leaves" ? (
+        );
+      })() : activeSection === "leaves" ? (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-card overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -2136,7 +2222,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
 
       {/* HR Shift, Work Mode & Reporting Chain Control Modal */}
       {shiftModalEmp && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm overflow-y-auto p-4 flex items-start sm:items-center justify-center">
+        <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-sm overflow-y-auto p-4 flex items-start sm:items-center justify-center">
           <form
             onSubmit={handleSaveShiftWorkMode}
             className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 shadow-2xl p-6 space-y-4 text-xs my-auto max-h-[92vh] overflow-y-auto"
@@ -2348,7 +2434,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
 
       {/* Executive Promote / Rank Update Modal */}
       {promoModalEmp && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm overflow-y-auto p-4 flex items-start sm:items-center justify-center">
+        <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-sm overflow-y-auto p-4 flex items-start sm:items-center justify-center">
           <form
             onSubmit={handleSavePromotion}
             className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 shadow-2xl p-6 space-y-4 text-xs my-auto"
@@ -2714,6 +2800,16 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
             </div>
           </form>
         </div>
+      )}
+      {/* Employee Full Details & Live Status Modal */}
+      {detailEmpId && (
+        <EmployeeDetailModal
+          token={token}
+          employeeId={detailEmpId}
+          onClose={() => setDetailEmpId(null)}
+          onEmployeeUpdated={() => loadData()}
+          onOpenShiftChain={(emp) => openShiftWorkModeModal(emp)}
+        />
       )}
     </div>
   );

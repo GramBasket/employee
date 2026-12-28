@@ -423,6 +423,7 @@ export async function hrFetchStaffData(token, q = "") {
   if (!ok) throw apiErr(data.detail || "HR access required.", status);
   return {
     staff: data.staff || [],
+    live_summary: data.live_summary || null,
     managers: data.managers || [],
     reporting_options: data.reporting_options || {
       tls: [],
@@ -432,6 +433,20 @@ export async function hrFetchStaffData(token, q = "") {
       hrs: [],
     },
   };
+}
+
+export async function hrFetchStaffDetail(token, pk, month = "") {
+  const qs = month ? `?month=${encodeURIComponent(month)}` : "";
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/hr/staff/${pk}/${qs}`,
+    {
+      token,
+      encryptResponse: true,
+      apiBase: API_BASE,
+    }
+  );
+  if (!ok) throw apiErr(data.detail || "Could not load employee details.", status);
+  return data;
 }
 
 export async function hrFetchStaff(token, q = "") {
@@ -494,12 +509,12 @@ export async function hrResetEmployeeMfa(token, pk) {
   return data;
 }
 
-export async function hrUpdateStaff(token, pk, payload) {
+export async function hrUpdateStaff(token, pk, payloadOrFd) {
+  const isFd = payloadOrFd instanceof FormData;
   const { ok, status, data } = await secureRequest(`${API_BASE}/employees/hr/staff/${pk}/`, {
     method: "PATCH",
     token,
-    bodyObj: payload,
-    encryptRequest: true,
+    ...(isFd ? { rawBody: payloadOrFd } : { bodyObj: payloadOrFd, encryptRequest: true }),
     encryptResponse: true,
     apiBase: API_BASE,
   });
