@@ -1045,6 +1045,17 @@ export default function CallOverlay({
   wsCallHandlerRef.current = (ev) => {
     if (!ev || !activeCall) return;
 
+    if (ev.event === "ws.open") {
+      wsClient?.send?.({ type: "call.subscribe", call_id: activeCall.call_id });
+      if (activeCall.room) {
+        wsClient?.send?.({ type: "room.subscribe", room_id: activeCall.room });
+      }
+      if (localReadyRef.current) {
+        wsClient?.send?.({ type: "webrtc.ready", call_id: activeCall.call_id });
+      }
+      return;
+    }
+
     // Live Chat Thread sync into In-Call Messages (Point #10)
     if (ev.event === "chat.message" && activeCall.room && ev.room_id === activeCall.room && ev.message) {
       const m = ev.message;

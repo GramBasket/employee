@@ -31,6 +31,7 @@ export function createEmployeeSocket(token, onEvent, onOpenCallback) {
   let pingTimer = null;
   let backoffMs = 1000;
   const listeners = new Set();
+  const pendingQueue = [];
   if (typeof onEvent === "function") listeners.add(onEvent);
 
   const connect = () => {
@@ -52,6 +53,21 @@ export function createEmployeeSocket(token, onEvent, onOpenCallback) {
           ws.send(JSON.stringify({ type: "ping" }));
         }
       }, 25000);
+      while (pendingQueue.length > 0 && ws && ws.readyState === WebSocket.OPEN) {
+        const queued = pendingQueue.shift();
+        try {
+          ws.send(queued);
+        } catch {
+          break;
+        }
+      }
+      listeners.forEach((fn) => {
+        try {
+          fn({ event: "ws.open" });
+        } catch {
+          // ignore
+        }
+      });
       try {
         onOpenCallback?.();
       } catch {
@@ -99,9 +115,14 @@ export function createEmployeeSocket(token, onEvent, onOpenCallback) {
 
   return {
     send(payload) {
+      const encoded = JSON.stringify(payload);
       if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(payload));
+        ws.send(encoded);
         return true;
+      }
+      if (!closedByClient && payload?.type !== "ping") {
+        pendingQueue.push(encoded);
+        if (pendingQueue.length > 60) pendingQueue.shift();
       }
       return false;
     },

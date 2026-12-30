@@ -106,6 +106,14 @@ async function startDistStaticServer() {
         return;
       }
       if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        const reqExt = path.extname(rel).toLowerCase();
+        if (
+          [".js", ".mjs", ".css", ".png", ".jpg", ".jpeg", ".svg", ".ico", ".wav", ".mp3", ".woff2", ".woff", ".ttf", ".json", ".webmanifest"].includes(reqExt)
+        ) {
+          res.writeHead(404);
+          res.end("Not Found");
+          return;
+        }
         filePath = path.join(distDir, "index.html");
       }
       const ext = path.extname(filePath).toLowerCase();
@@ -358,6 +366,9 @@ async function createWindow() {
         return { action: "deny" };
       }
       return { action: "allow" };
+    });
+    win.webContents.on("did-create-window", (childWin) => {
+      attachChildWindowHandlers(childWin);
     });
   };
   attachChildWindowHandlers(mainWindow);
