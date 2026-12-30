@@ -49,6 +49,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  actOnCallSession,
   applyLeave,
   detectClientDeviceType,
   fetchAttendanceMonth,
@@ -68,12 +69,22 @@ import {
   showBrowserOrDesktopNotification,
   unregisterEmployeePushToken,
 } from "./utils/pushNotifications";
-import { playEmployeeNotificationChime } from "./utils/sound";
+import {
+  hydratePersistentAuth,
+  persistAuthSession,
+  clearPersistentAuth,
+  recordSessionActivity,
+  isSessionMfaLockExpired,
+  TOKEN_KEY,
+  PROFILE_HINT_KEY,
+} from "./utils/sessionLock";
+import { playEmployeeNotificationChime, stopIncomingCallRingtone } from "./utils/sound";
 import { createEmployeeSocket } from "./utils/wsClient";
 import LoginPage from "./pages/LoginPage";
 import ThemeToggle from "./components/ThemeToggle";
 import AndroidBottomNav from "./components/AndroidBottomNav";
 import AppUpdateBanner from "./components/AppUpdateBanner";
+import MfaUnlockModal from "./components/MfaUnlockModal";
 import { AttendanceConfirmModal, BreakPickerModal } from "./components/AttendanceModals";
 import CallOverlay from "./components/CallOverlay";
 import EmployeeDetailModal, {
@@ -92,9 +103,79 @@ import WorkLogsPage from "./pages/WorkLogsPage";
 import ChatPage, { PRESENCE_META, PresenceDot } from "./pages/ChatPage";
 import MeetPage from "./pages/MeetPage";
 
-const TOKEN_KEY = "gbt_employee_token";
-const PROFILE_HINT_KEY = "gbt_employee_profile_hint";
 const SIDEBAR_COLLAPSED_KEY = "gbt_employee_sidebar_collapsed";
+
+function StandaloneCallRoute({
+  callId,
+  token,
+  profile,
+  wsClient,
+  lastWsEvent,
+  onDone,
+}) {
+  const [callObj, setCallObj] = useState(null);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    if (!callId || !token) return;
+    let savedOpts = {};
+    try {
+      const raw = localStorage.getItem(`gbt_call_opts_${callId}`);
+      if (raw) {
+        savedOpts = JSON.parse(raw) || {};
+        localStorage.removeItem(`gbt_call_opts_${callId}`);
+      }
+    } catch {}
+    actOnCallSession(token, callId, "join")
+      .then((c) => {
+        setCallObj({ ...c, ...savedOpts });
+        try {
+          const ch = new BroadcastChannel("gbt_call_sync");
+          ch.postMessage({ type: "call_claimed", callId });
+          ch.close();
+        } catch {}
+      })
+      .catch((e) => setErr(e?.message || "Could not join call window."));
+  }, [callId, token]);
+
+  if (err) {
+    return (
+      <div className="h-screen w-full bg-[#1b1c20] text-white flex flex-col items-center justify-center gap-4 p-6 text-center">
+        <div className="text-lg font-extrabold">Call Unavailable</div>
+        <p className="text-sm text-slate-300 max-w-md">{err}</p>
+        <button
+          type="button"
+          onClick={() => onDone?.()}
+          className="px-5 py-2.5 rounded-xl bg-brand-600 font-bold text-xs"
+        >
+          Close / Return to Workspace
+        </button>
+      </div>
+    );
+  }
+
+  if (!callObj) {
+    return (
+      <div className="h-screen w-full bg-[#1b1c20] text-white flex flex-col items-center justify-center gap-3">
+        <Loader2 className="w-8 h-8 animate-spin text-indigo-400" />
+        <p className="text-xs font-semibold text-slate-300">Connecting GramBasket Call...</p>
+      </div>
+    );
+  }
+
+  return (
+    <CallOverlay
+      standalone
+      token={token}
+      profile={profile}
+      activeCall={callObj}
+      incomingCall={null}
+      wsClient={wsClient}
+      lastWsEvent={lastWsEvent}
+      onCallEnded={() => onDone?.()}
+    />
+  );
+}
 
 const TAB_TO_PATH = {
   dashboard: "/dashboard",
@@ -191,14 +272,15 @@ export default function App() {
       : location.pathname;
   const verifyMatch = matchPath("/verify/:code", normalizedPath);
   const meetMatch = matchPath("/meet/:code", normalizedPath);
+  const callMatch = matchPath("/call/:code", normalizedPath);
 
-  const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || "");
-  const [profileHint, setProfileHint] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem(PROFILE_HINT_KEY) || "null");
-    } catch {
-      return null;
-    }
+  const [initialAuth] = useState(() => hydratePersistentAuth());
+  const [token, setToken] = useState(() => initialAuth.token || "");
+  const [profileHint, setProfileHint] = useState(() => initialAuth.profileHint || null);
+  const [mfaLocked, setMfaLocked] = useState(() => {
+    if (!initialAuth.token) return false;
+    if (initialAuth.profileHint?.mfa_exempt && !initialAuth.profileHint?.mfa_enabled) return false;
+    return isSessionMfaLockExpired();
   });
   const [mustChangePassword, setMustChangePassword] = useState(() =>
     Boolean(profileHint?.must_change_password)
@@ -327,7 +409,9 @@ export default function App() {
       setOnboardingRequired(!isHigh && Boolean(data.profile?.onboarding_required));
       setProfileHint(data.profile || null);
       if (data.profile) {
-        localStorage.setItem(PROFILE_HINT_KEY, JSON.stringify(data.profile));
+        persistAuthSession(tk, data.profile);
+      } else {
+        recordSessionActivity(true);
       }
       setProfileForm({
         phone: data.profile?.phone || "",
@@ -356,12 +440,116 @@ export default function App() {
         setProfileHint(null);
         setMustChangePassword(false);
         setOnboardingRequired(false);
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(PROFILE_HINT_KEY);
+        setMfaLocked(false);
+        clearPersistentAuth();
       }
     } finally {
       setLoading(false);
     }
+  };
+
+  // Activity tracking for 1-hour inactivity MFA lock (starts when closed/hidden, resets on reopen)
+  useEffect(() => {
+    if (!token || verifyMatch) return undefined;
+    if (!mfaLocked) {
+      recordSessionActivity(true);
+    }
+    const checkOrRecord = () => {
+      if (document.visibilityState === "hidden") {
+        recordSessionActivity(true);
+        return;
+      }
+      if (!mfaLocked && isSessionMfaLockExpired()) {
+        const p = workspace?.profile || profileHint;
+        if (p?.mfa_enabled || !p?.mfa_exempt) {
+          setMfaLocked(true);
+          return;
+        }
+      }
+      if (!mfaLocked) recordSessionActivity(true);
+    };
+    const onUserTouch = () => {
+      if (!mfaLocked) recordSessionActivity(false);
+    };
+    const onHide = () => {
+      recordSessionActivity(true);
+    };
+    document.addEventListener("visibilitychange", checkOrRecord);
+    window.addEventListener("focus", checkOrRecord);
+    window.addEventListener("pagehide", onHide);
+    window.addEventListener("beforeunload", onHide);
+    window.addEventListener("pointerdown", onUserTouch, { passive: true });
+    window.addEventListener("keydown", onUserTouch, { passive: true });
+    return () => {
+      document.removeEventListener("visibilitychange", checkOrRecord);
+      window.removeEventListener("focus", checkOrRecord);
+      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("beforeunload", onHide);
+      window.removeEventListener("pointerdown", onUserTouch);
+      window.removeEventListener("keydown", onUserTouch);
+    };
+  }, [token, mfaLocked, Boolean(verifyMatch)]);
+
+  useEffect(() => {
+    if (!window.gbtDesktop?.onNavigate) return undefined;
+    return window.gbtDesktop.onNavigate((linkPath) => {
+      if (linkPath && typeof linkPath === "string" && linkPath.startsWith("/")) {
+        navigate(linkPath);
+      }
+    });
+  }, [navigate]);
+
+  useEffect(() => {
+    try {
+      const ch = new BroadcastChannel("gbt_call_sync");
+      ch.onmessage = (e) => {
+        if (e.data?.type === "call_claimed" || e.data?.type === "ended") {
+          stopIncomingCallRingtone();
+          setIncomingCall((prev) =>
+            prev?.call_id === e.data.callId ? null : prev
+          );
+        }
+      };
+      return () => ch.close();
+    } catch {
+      return undefined;
+    }
+  }, []);
+
+  const openCallExperience = (callObj) => {
+    if (!callObj?.call_id) return;
+    try {
+      const ch = new BroadcastChannel("gbt_call_sync");
+      ch.postMessage({ type: "call_claimed", callId: callObj.call_id });
+      ch.close();
+    } catch {}
+
+    // On Web & Windows PC Desktop (.exe), open calls in a dedicated separate tab/window (Point #3)
+    if (!isAndroidNative && typeof window !== "undefined") {
+      try {
+        const { _prewarmedStream, ...serializableOpts } = callObj;
+        localStorage.setItem(
+          `gbt_call_opts_${callObj.call_id}`,
+          JSON.stringify({
+            _initialMicOn: serializableOpts._initialMicOn,
+            _initialCamOn: serializableOpts._initialCamOn,
+            _initialMicId: serializableOpts._initialMicId,
+            _initialCamId: serializableOpts._initialCamId,
+            _initialSpeakerId: serializableOpts._initialSpeakerId,
+            _initialEffect: serializableOpts._initialEffect,
+          })
+        );
+        const callUrl = `${window.location.origin}/call/${encodeURIComponent(callObj.call_id)}`;
+        const win = window.open(callUrl, `gbt_call_${callObj.call_id}`, "width=1260,height=800");
+        if (win) {
+          _prewarmedStream?.getTracks?.().forEach((t) => t.stop());
+          return;
+        }
+      } catch {
+        // Fallback smoothly to in-app overlay
+      }
+    }
+    setActiveCall(callObj);
   };
 
   const presenceStatusRef = useRef("available");
@@ -370,7 +558,7 @@ export default function App() {
   myProfileIdRef.current = workspace?.profile?.id || profileHint?.id || null;
   const recentNotifKeysRef = useRef(new Set());
 
-  const fireDesktopAlert = (dedupeKey, title, body, linkPath) => {
+  const fireDesktopAlert = (dedupeKey, title, body, linkPath, category = "GramBasket Alert") => {
     if (dedupeKey) {
       if (recentNotifKeysRef.current.has(dedupeKey)) return;
       recentNotifKeysRef.current.add(dedupeKey);
@@ -381,16 +569,16 @@ export default function App() {
     }
     if (presenceStatusRef.current !== "dnd") {
       playEmployeeNotificationChime();
-      showBrowserOrDesktopNotification(title, body, linkPath);
+      showBrowserOrDesktopNotification(title, body, linkPath, category);
     }
   };
 
   useEffect(() => {
-    if (token && !verifyMatch) loadWorkspace(token);
-  }, [token, Boolean(verifyMatch)]);
+    if (token && !verifyMatch && !mfaLocked) loadWorkspace(token);
+  }, [token, Boolean(verifyMatch), mfaLocked]);
 
   useEffect(() => {
-    if (!token || verifyMatch) return undefined;
+    if (!token || verifyMatch || mfaLocked) return undefined;
     let cleanupPush = () => {};
     initEmployeePushNotifications(token, (alertItem) => {
       setLiveToast(alertItem);
@@ -410,7 +598,12 @@ export default function App() {
             `notif-${n.id}`,
             n.title,
             n.message,
-            n.link_path || "/inbox"
+            n.link_path || "/inbox",
+            n.notif_type === "chat"
+              ? "Team Chat"
+              : n.notif_type === "call"
+              ? "Incoming Call"
+              : "Workspace Notification"
           );
           setLiveToast({
             title: n.title,
@@ -427,6 +620,26 @@ export default function App() {
                 }
               : prev
           );
+        } else if (evt.event === "notification.read") {
+          const rid = evt.room_id;
+          setWorkspace((prev) => {
+            if (!prev) return prev;
+            const nextNotifs = (prev.notifications || []).map((n) =>
+              n.notif_type === "chat" && (!rid || n.link_path === `/chat?room=${rid}` || n.link_path === "/chat")
+                ? { ...n, is_read: true }
+                : n
+            );
+            return {
+              ...prev,
+              unread_notifications_count:
+                typeof evt.unread_count === "number"
+                  ? evt.unread_count
+                  : nextNotifs.filter((x) => !x.is_read).length,
+              notifications: nextNotifs,
+            };
+          });
+        } else if (evt.event === "workspace.sync") {
+          loadWorkspace(token);
         } else if (evt.event === "chat.message" && evt.message) {
           const msg = evt.message;
           if (msg.sender && msg.sender !== myProfileIdRef.current) {
@@ -434,42 +647,49 @@ export default function App() {
               `chat-${msg.id}`,
               msg.sender_name || "New Team Message",
               msg.body || (msg.attachment_name ? `Shared ${msg.attachment_name}` : "New message"),
-              "/chat"
+              `/chat?room=${evt.room_id}`,
+              "Team Chat"
             );
           }
         } else if (evt.event === "call.incoming" && evt.call) {
+          // Do not ring on this window if already inside a dedicated standalone call route for this call
+          if (window.location.pathname === `/call/${evt.call.call_id}`) return;
           setIncomingCall(evt.call);
           fireDesktopAlert(
             `call-${evt.call.call_id}`,
             evt.call.call_type === "video" ? "Incoming Video Call" : "Incoming Voice Call",
             `${evt.call.initiator_name || "Teammate"} • ${evt.call.title || "Call"}`,
-            `/meet/${evt.call.call_id}`
+            `/meet/${evt.call.call_id}`,
+            "Incoming Call"
           );
-        } else if (evt.event === "call.end" || evt.event === "call.decline") {
-          setIncomingCall((prev) => (prev?.call_id === evt.call?.call_id ? null : prev));
+        } else if (
+          evt.event === "call.handled_on_other_device" ||
+          ((evt.event === "call.accept" || evt.event === "call.join") &&
+            evt.actor_employee_id === myProfileIdRef.current) ||
+          evt.event === "call.end" ||
+          evt.event === "call.decline"
+        ) {
+          const cid = evt.call_id || evt.call?.call_id;
+          stopIncomingCallRingtone();
+          setIncomingCall((prev) => (!cid || prev?.call_id === cid ? null : prev));
         }
       },
       () => {
-        // Refresh unread state cleanly on WebSocket reconnect
         loadWorkspace(token);
       }
     );
     setWsClient(sock);
 
-    // Fallback sync only when WebSocket is disconnected (zero polling load while connected)
-    const fallbackTimer = setInterval(() => {
-      if (!sock.isOpen()) {
-        loadWorkspace(token);
-      }
-    }, 25000);
+    const onOnline = () => loadWorkspace(token);
+    window.addEventListener("online", onOnline);
 
     return () => {
-      clearInterval(fallbackTimer);
+      window.removeEventListener("online", onOnline);
       cleanupPush?.();
       sock.close();
       setWsClient(null);
     };
-  }, [token, Boolean(verifyMatch)]);
+  }, [token, Boolean(verifyMatch), mfaLocked]);
 
   useEffect(() => {
     const onUnauth = () => {
@@ -478,8 +698,8 @@ export default function App() {
       setProfileHint(null);
       setMustChangePassword(false);
       setOnboardingRequired(false);
-      localStorage.removeItem(TOKEN_KEY);
-      localStorage.removeItem(PROFILE_HINT_KEY);
+      setMfaLocked(false);
+      clearPersistentAuth();
       navigate("/login", { replace: true });
     };
     window.addEventListener("gbt:employee-unauthorized", onUnauth);
@@ -510,13 +730,13 @@ export default function App() {
   const handleLogout = () => {
     unregisterEmployeePushToken(token);
     clearAllEmployeeCache();
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(PROFILE_HINT_KEY);
+    clearPersistentAuth();
     setToken("");
     setWorkspace(null);
     setProfileHint(null);
     setMustChangePassword(false);
     setOnboardingRequired(false);
+    setMfaLocked(false);
     navigate("/login", { replace: true });
   };
 
@@ -529,7 +749,9 @@ export default function App() {
     if (normalizedPath !== "/login") {
       const fromPath =
         !AUTH_GATE_PATHS.has(normalizedPath) &&
-        (Object.prototype.hasOwnProperty.call(PATH_TO_TAB, normalizedPath) || Boolean(meetMatch))
+        (Object.prototype.hasOwnProperty.call(PATH_TO_TAB, normalizedPath) ||
+          Boolean(meetMatch) ||
+          Boolean(callMatch))
           ? `${normalizedPath}${location.search}`
           : undefined;
       return (
@@ -550,11 +772,11 @@ export default function App() {
         )}
         <LoginPage
           onSuccess={(res) => {
-          localStorage.setItem(TOKEN_KEY, res.token);
+          persistAuthSession(res.token, res.profile || null);
           if (res.profile) {
-            localStorage.setItem(PROFILE_HINT_KEY, JSON.stringify(res.profile));
             setProfileHint(res.profile);
           }
+          setMfaLocked(false);
           const isHigh = Boolean(
             res.is_high_level ||
               res.profile?.is_high_level ||
@@ -578,7 +800,8 @@ export default function App() {
           const highLevelBlockedPaths = new Set(["/attendance", "/leaves", "/payouts"]);
           const isKnownTabPath =
             Object.prototype.hasOwnProperty.call(PATH_TO_TAB, baseFrom) ||
-            Boolean(matchPath("/meet/:code", baseFrom));
+            Boolean(matchPath("/meet/:code", baseFrom)) ||
+            Boolean(matchPath("/call/:code", baseFrom));
           const safeFrom =
             typeof rawFrom === "string" &&
             rawFrom.startsWith("/") &&
@@ -597,6 +820,40 @@ export default function App() {
         }}
       />
       </>
+    );
+  }
+
+  if (mfaLocked) {
+    return (
+      <MfaUnlockModal
+        token={token}
+        profile={workspace?.profile || profileHint}
+        onUnlocked={() => {
+          recordSessionActivity(true);
+          setMfaLocked(false);
+          loadWorkspace(token);
+        }}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  if (callMatch && !mustChangePassword && !onboardingRequired) {
+    const callCode = decodeURIComponent(callMatch.params.code || "");
+    return (
+      <CallErrorBoundary onReset={() => { window.close?.(); navigate("/meet", { replace: true }); }}>
+        <StandaloneCallRoute
+          callId={callCode}
+          token={token}
+          profile={workspace?.profile || profileHint}
+          wsClient={wsClient}
+          lastWsEvent={lastWsEvent}
+          onDone={() => {
+            window.close?.();
+            navigate("/meet", { replace: true });
+          }}
+        />
+      </CallErrorBoundary>
     );
   }
 
@@ -2259,6 +2516,7 @@ export default function App() {
               <WorkLogsPage
                 token={token}
                 profile={profile}
+                lastWsEvent={lastWsEvent}
                 onWorkspaceSync={() => loadWorkspace(token)}
               />
             )}
@@ -2738,6 +2996,7 @@ export default function App() {
               <TicketsPage
                 token={token}
                 profile={profile}
+                lastWsEvent={lastWsEvent}
                 onTicketUpdated={() => loadWorkspace(token)}
               />
             )}
@@ -2761,7 +3020,7 @@ export default function App() {
                 onStartCall={async (payload) => {
                   try {
                     const call = await startCallSession(token, payload);
-                    setActiveCall(call);
+                    openCallExperience(call);
                   } catch (e) {
                     alert(e.message || "Could not start call.");
                   }
@@ -2773,23 +3032,25 @@ export default function App() {
               <MeetPage
                 token={token}
                 profile={profile}
+                lastWsEvent={lastWsEvent}
                 initialJoinCode={meetMatch?.params?.code || ""}
                 onStartCall={async (payload) => {
                   try {
                     const { _prewarmedStream, ...apiPayload } = payload;
                     const call = await startCallSession(token, apiPayload);
-                    setActiveCall({ ...call, ...payload, _prewarmedStream });
+                    openCallExperience({ ...call, ...payload, _prewarmedStream });
                   } catch (e) {
                     alert(e.message || "Could not start meeting.");
                   }
                 }}
-                onJoinCall={(call) => setActiveCall(call)}
+                onJoinCall={(call) => openCallExperience(call)}
               />
             )}
 
             {resolvedTab === "manager_team" && (
               <ManagerPanelPage
                 token={token}
+                lastWsEvent={lastWsEvent}
                 onOpenWorkHub={() => navigateToTab("work_logs")}
               />
             )}
@@ -2903,6 +3164,7 @@ export default function App() {
                 token={token}
                 currentProfile={profile}
                 activeSection={hrSectionMap[resolvedTab]}
+                lastWsEvent={lastWsEvent}
               />
             )}
           </div>
@@ -3089,7 +3351,7 @@ export default function App() {
           onClearIncoming={() => setIncomingCall(null)}
           onAcceptIncoming={(call) => {
             setIncomingCall(null);
-            setActiveCall(call);
+            openCallExperience(call);
           }}
           onCallEnded={() => setActiveCall(null)}
         />

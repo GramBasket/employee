@@ -87,7 +87,7 @@ const POSITIONS = [
   { value: "admin", label: "Super Admin" },
 ];
 
-export default function HRPanelPage({ token, currentProfile, activeSection = "onboarding" }) {
+export default function HRPanelPage({ token, currentProfile, activeSection = "onboarding", lastWsEvent = null }) {
   const [staff, setStaff] = useState([]);
   const [liveSummary, setLiveSummary] = useState(null);
   const [statusFilter, setStatusFilter] = useState("all");
@@ -261,9 +261,38 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
     }
   };
 
+  const silentRefreshHrData = async () => {
+    try {
+      const [staffRes, l, a, ar, tcks, pr] = await Promise.all([
+        hrFetchStaffData(token, searchQ),
+        hrFetchLeaves(token),
+        hrFetchAttendance(token, attDate),
+        hrFetchAttendanceRequests(token),
+        hrFetchTickets(token).catch(() => []),
+        hrFetchProfileRequests(token).catch(() => []),
+      ]);
+      setStaff(staffRes.staff);
+      setLiveSummary(staffRes.live_summary || null);
+      setManagers(staffRes.managers);
+      setLeaves(l);
+      setRecords(a);
+      setAttRequests(ar);
+      setProfileRequests(pr);
+      setTickets(tcks);
+    } catch {
+      // ignore silent sync failure
+    }
+  };
+
   useEffect(() => {
     loadData();
   }, [token, attDate]);
+
+  useEffect(() => {
+    if (lastWsEvent?.event === "workspace.sync") {
+      silentRefreshHrData();
+    }
+  }, [lastWsEvent]);
 
   const loadPayoutPreview = async (empId, monthStr) => {
     if (!empId || !monthStr) return;

@@ -26,12 +26,14 @@ import {
   fetchChatDirectory,
 } from "../services/api";
 import { setCallPrewarmedStream } from "../components/CallOverlay";
+import { buildMeetShareUrl } from "../utils/env";
 import { testSpeakerOutput } from "../utils/sound";
 import { PRESENCE_META, PresenceDot } from "./ChatPage";
 
 export default function MeetPage({
   token,
   initialJoinCode = "",
+  lastWsEvent = null,
   onStartCall,
   onJoinCall,
 }) {
@@ -80,6 +82,13 @@ export default function MeetPage({
   useEffect(() => {
     load();
   }, [token]);
+
+  useEffect(() => {
+    const ev = lastWsEvent?.event || "";
+    if (ev.startsWith("call.")) {
+      fetchActiveCalls(token).then(setCalls).catch(() => {});
+    }
+  }, [lastWsEvent]);
 
   // Support both `/meet/xxx-yyyy-zzz` and `/meet?join=xxx-yyyy-zzz`
   const deepCode = (initialJoinCode || searchParams.get("join") || "").trim();
@@ -264,10 +273,7 @@ export default function MeetPage({
     }
   };
 
-  const getMeetLink = (callId) =>
-    window.location.protocol === "file:"
-      ? callId
-      : `${window.location.origin}/meet/${encodeURIComponent(callId)}`;
+  const getMeetLink = (callId) => buildMeetShareUrl(callId);
 
   const copyMeetingLink = (callId) => {
     navigator.clipboard?.writeText?.(getMeetLink(callId));

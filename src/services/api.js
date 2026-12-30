@@ -87,6 +87,19 @@ export async function employeeMfaVerify(mfaChallengeToken, otp) {
   return data;
 }
 
+export async function employeeMfaUnlock(token, otp) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/auth/mfa/unlock/`, {
+    method: "POST",
+    token,
+    bodyObj: { otp },
+    encryptRequest: true,
+    encryptResponse: true,
+    apiBase: API_BASE,
+  });
+  if (!ok) throw apiErr(data.detail || "Invalid 6-digit authenticator code.", status);
+  return data;
+}
+
 export async function employeeForgotPassword(email, cfTurnstileToken = "") {
   const { ok, status, data } = await secureRequest(`${API_BASE}/employees/auth/forgot-password/`, {
     method: "POST",

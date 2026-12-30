@@ -132,7 +132,7 @@ function parseDeliverableLines(text = "") {
     .filter(Boolean);
 }
 
-export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
+export default function WorkLogsPage({ token, profile, lastWsEvent = null, onWorkspaceSync }) {
   const [hub, setHub] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -244,6 +244,12 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
   useEffect(() => {
     loadHub(false);
   }, [token]);
+
+  useEffect(() => {
+    if (lastWsEvent?.event === "workspace.sync" && lastWsEvent.domain === "work") {
+      loadHub(true);
+    }
+  }, [lastWsEvent]);
 
   // Clean up object URLs on unmount
   useEffect(() => {

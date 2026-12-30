@@ -1,11 +1,14 @@
 package com.grambasket.employee;
 
 import android.Manifest;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebSettings;
 import androidx.core.app.ActivityCompat;
@@ -19,10 +22,38 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
 import java.util.ArrayList;
 import java.util.List;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
     private static final int PERMISSION_REQUEST_CODE = 4091;
+    private static final String PREFS_NAME = "gbt_employee_auth";
+    private static final String KEY_AUTH_JSON = "auth_state_json";
+
+    public static class AndroidAuthBridge {
+        private final SharedPreferences prefs;
+
+        AndroidAuthBridge(SharedPreferences prefs) {
+            this.prefs = prefs;
+        }
+
+        @JavascriptInterface
+        public void saveAuth(String jsonStr) {
+            if (jsonStr != null) {
+                prefs.edit().putString(KEY_AUTH_JSON, jsonStr).apply();
+            }
+        }
+
+        @JavascriptInterface
+        public String loadAuth() {
+            return prefs.getString(KEY_AUTH_JSON, "");
+        }
+
+        @JavascriptInterface
+        public void clearAuth() {
+            prefs.edit().remove(KEY_AUTH_JSON).apply();
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -54,13 +85,52 @@ public class MainActivity extends BridgeActivity {
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebSettings ws = this.bridge.getWebView().getSettings();
+            ws.setDomStorageEnabled(true);
+            ws.setDatabaseEnabled(true);
             ws.setMediaPlaybackRequiresUserGesture(false);
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            this.bridge.getWebView().addJavascriptInterface(new AndroidAuthBridge(prefs), "AndroidAuthBridge");
             this.bridge.getWebView().setWebChromeClient(new BridgeWebChromeClient(this.bridge) {
                 @Override
                 public void onPermissionRequest(final PermissionRequest request) {
                     runOnUiThread(() -> request.grant(request.getResources()));
                 }
             });
+        }
+    }
+
+    @Override
+    public void onPause() {
+        stampNativeLastActive();
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Exception ignored) {
+        }
+        super.onPause();
+    }
+
+    @Override
+    public void onStop() {
+        stampNativeLastActive();
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Exception ignored) {
+        }
+        super.onStop();
+    }
+
+    private void stampNativeLastActive() {
+        try {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            String raw = prefs.getString(KEY_AUTH_JSON, "");
+            if (raw != null && !raw.isEmpty()) {
+                JSONObject obj = new JSONObject(raw);
+                if (obj.has("token") && !obj.optString("token", "").isEmpty()) {
+                    obj.put("lastActiveAt", System.currentTimeMillis());
+                    prefs.edit().putString(KEY_AUTH_JSON, obj.toString()).apply();
+                }
+            }
+        } catch (Exception ignored) {
         }
     }
 

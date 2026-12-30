@@ -9,6 +9,7 @@ const SOUND_KEY = "gbt_emp_sound_enabled_v1";
 let audioCtx = null;
 let ringInterval = null;
 let activeRingAudio = null;
+let ringbackInterval = null;
 
 function getAudioContext() {
   if (typeof window === "undefined") return null;
@@ -157,5 +158,28 @@ export function stopIncomingCallRingtone() {
       // ignore
     }
     activeRingAudio = null;
+  }
+}
+
+/**
+ * Warm, soft Teams-style outgoing ringback tone while waiting for recipients to answer.
+ */
+export function startOutgoingRingbackTone() {
+  stopOutgoingRingbackTone();
+  if (!isSoundEnabled()) return;
+  const playPulse = () => {
+    // Gentle warm two-note chord progression (E4 -> G#4 -> B4) so caller hears pleasant calling music
+    playTone(329.63, 0.34, "sine", 0.032, 0.0);
+    playTone(415.3, 0.36, "sine", 0.03, 0.14);
+    playTone(493.88, 0.55, "sine", 0.028, 0.28);
+  };
+  playPulse();
+  ringbackInterval = setInterval(playPulse, 2600);
+}
+
+export function stopOutgoingRingbackTone() {
+  if (ringbackInterval) {
+    clearInterval(ringbackInterval);
+    ringbackInterval = null;
   }
 }

@@ -32,7 +32,7 @@ const STATUS_STYLE = {
   closed: "bg-slate-100 text-slate-600 border-slate-200",
 };
 
-export default function TicketsPage({ token, profile, onTicketUpdated }) {
+export default function TicketsPage({ token, profile, lastWsEvent = null, onTicketUpdated }) {
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
@@ -72,6 +72,20 @@ export default function TicketsPage({ token, profile, onTicketUpdated }) {
   useEffect(() => {
     load();
   }, [token]);
+
+  useEffect(() => {
+    if (lastWsEvent?.event === "workspace.sync" && lastWsEvent.domain === "tickets") {
+      fetchMyTickets(token)
+        .then((list) => {
+          setTickets(list);
+          if (selected) {
+            const match = list.find((t) => t.id === selected.id);
+            if (match) setSelected(match);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [lastWsEvent]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

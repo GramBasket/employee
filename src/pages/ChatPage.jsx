@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   ArrowDown,
   ArrowLeft,
@@ -162,6 +163,7 @@ export default function ChatPage({
   wsClient,
   onStartCall,
 }) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [rooms, setRooms] = useState(() => getCached("chat_rooms", 10 * 60 * 1000) || []);
   const [directory, setDirectory] = useState(() => getCached("chat_dir", 10 * 60 * 1000) || []);
   const [selectedRoom, setSelectedRoom] = useState(null);
@@ -217,6 +219,17 @@ export default function ChatPage({
       setDirectory(dir);
       setCached("chat_rooms", rms);
       setCached("chat_dir", dir);
+      const targetRoomId = Number(searchParams.get("room") || 0);
+      if (targetRoomId) {
+        const deepTarget = rms.find((r) => r.id === targetRoomId);
+        if (deepTarget) {
+          setSelectedRoom(deepTarget);
+          setMobileShowThread(true);
+          searchParams.delete("room");
+          setSearchParams(searchParams, { replace: true });
+          return;
+        }
+      }
       if (!selectedRoom && rms.length > 0 && window.innerWidth >= 1024) {
         setSelectedRoom(rms[0]);
       } else if (selectedRoom) {
@@ -233,6 +246,18 @@ export default function ChatPage({
   useEffect(() => {
     loadAll();
   }, [token]);
+
+  useEffect(() => {
+    const targetRoomId = Number(searchParams.get("room") || 0);
+    if (!targetRoomId || rooms.length === 0) return;
+    const match = rooms.find((r) => r.id === targetRoomId);
+    if (match) {
+      setSelectedRoom(match);
+      setMobileShowThread(true);
+      searchParams.delete("room");
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [searchParams, rooms.length]);
 
   useEffect(() => {
     if (!pendingFile || !pendingFile.type?.startsWith("image/")) {
@@ -356,6 +381,9 @@ export default function ChatPage({
           return next;
         });
         wsClient?.send?.({ type: "chat.read", room_id: selectedRoom.id });
+        if (typeof document === "undefined" || document.visibilityState === "visible") {
+          markChatRoomRead(token, selectedRoom.id).catch(() => {});
+        }
       }
       setRooms((prev) => {
         const next = prev

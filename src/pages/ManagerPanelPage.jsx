@@ -19,7 +19,7 @@ import {
   managerUnsuspendEmployee,
 } from "../services/api";
 
-export default function ManagerPanelPage({ token, onOpenWorkHub }) {
+export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWorkHub }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [reviewModal, setReviewModal] = useState(null);
@@ -47,6 +47,12 @@ export default function ManagerPanelPage({ token, onOpenWorkHub }) {
   useEffect(() => {
     load();
   }, [token]);
+
+  useEffect(() => {
+    if (lastWsEvent?.event === "workspace.sync") {
+      managerFetchWorkspace(token).then(setData).catch(() => {});
+    }
+  }, [lastWsEvent]);
 
   const handleSubmitReview = async (e) => {
     e.preventDefault();

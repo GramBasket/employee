@@ -1,7 +1,7 @@
 {
   "name": "gbt-employee",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "GramBasket Employee & HR Workspace Desktop App",
   "author": "GramBasket Private Limited",
   "type": "module",

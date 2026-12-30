@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Notification, desktopCapturer, ipcMain, session, shell } = require("electron");
+const { app, BrowserWindow, Notification, desktopCapturer, ipcMain, screen, session, shell } = require("electron");
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -6,6 +6,8 @@ const path = require("path");
 let mainWindow = null;
 let staticServer = null;
 let appBaseUrl = "";
+let toastWindow = null;
+let toastHideTimer = null;
 
 app.setName("GramBasket Employee");
 if (process.platform === "win32") {
@@ -31,44 +33,234 @@ const MIME_TYPES = {
   ".webmanifest": "application/manifest+json",
 };
 
-function startDistStaticServer() {
+function getAuthStatePath() {
+  return path.join(app.getPath("userData"), "gbt_auth_state.json");
+}
+
+function readAuthStateFile() {
+  try {
+    const p = getAuthStatePath();
+    if (!fs.existsSync(p)) return null;
+    const raw = fs.readFileSync(p, "utf-8");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeAuthStateFile(state) {
+  try {
+    fs.writeFileSync(getAuthStatePath(), JSON.stringify(state || {}), "utf-8");
+  } catch {
+    // ignore
+  }
+}
+
+function stampLastActiveOnClose() {
+  const cur = readAuthStateFile();
+  if (cur && cur.token) {
+    cur.lastActiveAt = Date.now();
+    writeAuthStateFile(cur);
+  }
+}
+
+function listenFixedPort(server, ports) {
   return new Promise((resolve, reject) => {
-    if (appBaseUrl) {
-      resolve(appBaseUrl);
-      return;
+    let idx = 0;
+    const tryNext = () => {
+      const port = idx < ports.length ? ports[idx] : 0;
+      idx += 1;
+      const onError = (err) => {
+        server.removeListener("listening", onListening);
+        if (port !== 0 && idx <= ports.length && (err.code === "EADDRINUSE" || err.code === "EACCES")) {
+          tryNext();
+        } else {
+          reject(err);
+        }
+      };
+      const onListening = () => {
+        server.removeListener("error", onError);
+        resolve(server.address().port);
+      };
+      server.once("error", onError);
+      server.once("listening", onListening);
+      server.listen(port, "127.0.0.1");
+    };
+    tryNext();
+  });
+}
+
+async function startDistStaticServer() {
+  if (appBaseUrl) return appBaseUrl;
+  const distDir = path.resolve(__dirname, "..", "dist");
+  staticServer = http.createServer((req, res) => {
+    try {
+      const cleanUrl = (req.url || "/").split("?")[0];
+      let rel = decodeURIComponent(cleanUrl).replace(/^\/+/, "");
+      if (!rel) rel = "index.html";
+      let filePath = path.resolve(distDir, rel);
+      if (!filePath.startsWith(distDir)) {
+        res.writeHead(403);
+        res.end("Forbidden");
+        return;
+      }
+      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        filePath = path.join(distDir, "index.html");
+      }
+      const ext = path.extname(filePath).toLowerCase();
+      const mime = MIME_TYPES[ext] || "application/octet-stream";
+      res.writeHead(200, { "Content-Type": mime, "Cache-Control": "no-cache" });
+      fs.createReadStream(filePath).pipe(res);
+    } catch {
+      res.writeHead(500);
+      res.end("Internal Server Error");
     }
-    const distDir = path.resolve(__dirname, "..", "dist");
-    staticServer = http.createServer((req, res) => {
-      try {
-        const cleanUrl = (req.url || "/").split("?")[0];
-        let rel = decodeURIComponent(cleanUrl).replace(/^\/+/, "");
-        if (!rel) rel = "index.html";
-        let filePath = path.resolve(distDir, rel);
-        if (!filePath.startsWith(distDir)) {
-          res.writeHead(403);
-          res.end("Forbidden");
-          return;
-        }
-        if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-          // SPA client-side route fallback so BrowserRouter paths (/login, /dashboard, /chat, /meet) render cleanly
-          filePath = path.join(distDir, "index.html");
-        }
-        const ext = path.extname(filePath).toLowerCase();
-        const mime = MIME_TYPES[ext] || "application/octet-stream";
-        res.writeHead(200, { "Content-Type": mime, "Cache-Control": "no-cache" });
-        fs.createReadStream(filePath).pipe(res);
-      } catch {
-        res.writeHead(500);
-        res.end("Internal Server Error");
+  });
+  // Fixed port range preserves Chromium localStorage origin across desktop app restarts
+  const port = await listenFixedPort(staticServer, [45781, 45782, 45783, 45784, 45785]);
+  appBaseUrl = `http://127.0.0.1:${port}`;
+  return appBaseUrl;
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function getLogoDataUri() {
+  try {
+    const p = path.join(__dirname, "icon.png");
+    if (fs.existsSync(p)) {
+      const buf = fs.readFileSync(p);
+      return `data:image/png;base64,${buf.toString("base64")}`;
+    }
+  } catch {
+    // ignore
+  }
+  return "";
+}
+
+function resolveToastIconPath() {
+  try {
+    const src = path.join(__dirname, "icon.png");
+    const dst = path.join(app.getPath("userData"), "gbt_toast_icon.png");
+    if (fs.existsSync(src)) {
+      fs.copyFileSync(src, dst);
+      return dst;
+    }
+  } catch {
+    // fallback
+  }
+  return path.join(__dirname, "icon.png");
+}
+
+function showCustomDesktopToast(payload) {
+  try {
+    const display = screen.getPrimaryDisplay();
+    const { width, height, x, y } = display.workArea;
+    const toastW = 380;
+    const toastH = 112;
+    const left = Math.round(x + width - toastW - 18);
+    const top = Math.round(y + height - toastH - 18);
+    const iconPath = path.join(__dirname, process.platform === "win32" ? "icon.ico" : "icon.png");
+
+    if (toastWindow && !toastWindow.isDestroyed()) {
+      toastWindow.close();
+      toastWindow = null;
+    }
+
+    toastWindow = new BrowserWindow({
+      width: toastW,
+      height: toastH,
+      x: left,
+      y: top,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      resizable: false,
+      movable: false,
+      focusable: false,
+      show: false,
+      icon: iconPath,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+    toastWindow.setAlwaysOnTop(true, "screen-saver");
+
+    const logoUri = getLogoDataUri();
+    const title = escapeHtml(payload?.title || "GramBasket Employee");
+    const body = escapeHtml(payload?.body || "");
+    const tag = escapeHtml(payload?.category || "GramBasket Workspace");
+
+    const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+      *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
+      body{background:transparent;overflow:hidden;padding:4px;}
+      .card{background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 100%);color:#f8fafc;border:1px solid rgba(129,140,248,.45);border-radius:16px;padding:12px 14px;display:flex;align-items:flex-start;gap:12px;box-shadow:0 14px 32px rgba(2,6,23,.55);cursor:pointer;height:102px;}
+      .logo{width:42px;height:42px;border-radius:11px;object-fit:contain;background:#fff;padding:3px;flex-shrink:0;}
+      .meta{flex:1;min-width:0;}
+      .badge{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#a5b4fc;margin-bottom:2px;}
+      .title{font-size:13px;font-weight:800;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:3px;}
+      .body{font-size:12px;color:#cbd5e1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35;}
+    </style></head><body>
+      <div class="card" onclick="window.close()">
+        ${logoUri ? `<img class="logo" src="${logoUri}" alt="GramBasket"/>` : ""}
+        <div class="meta">
+          <div class="badge">${tag}</div>
+          <div class="title">${title}</div>
+          <div class="body">${body}</div>
+        </div>
+      </div>
+    </body></html>`;
+
+    toastWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    toastWindow.once("ready-to-show", () => {
+      if (toastWindow && !toastWindow.isDestroyed()) {
+        toastWindow.showInactive();
       }
     });
-    staticServer.on("error", reject);
-    staticServer.listen(0, "127.0.0.1", () => {
-      const addr = staticServer.address();
-      appBaseUrl = `http://127.0.0.1:${addr.port}`;
-      resolve(appBaseUrl);
+    toastWindow.on("closed", () => {
+      toastWindow = null;
+      if (payload?.linkPath && mainWindow && !mainWindow.isDestroyed()) {
+        // Clicking the card closes toast and opens/focuses mainWindow via explicit IPC or close check below
+      }
     });
-  });
+
+    toastWindow.webContents.on("did-finish-load", () => {
+      toastWindow?.webContents.executeJavaScript(`
+        document.querySelector('.card')?.addEventListener('click', () => {
+          document.title = 'GBT_OPEN';
+        });
+      `).catch(() => {});
+    });
+    toastWindow.on("page-title-updated", (_e, t) => {
+      if (t === "GBT_OPEN" && mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+        mainWindow.flashFrame(false);
+        if (payload?.linkPath) {
+          mainWindow.webContents.send("gbt:navigate", payload.linkPath);
+        }
+      }
+    });
+
+    if (toastHideTimer) clearTimeout(toastHideTimer);
+    toastHideTimer = setTimeout(() => {
+      if (toastWindow && !toastWindow.isDestroyed()) {
+        toastWindow.close();
+        toastWindow = null;
+      }
+    }, 6500);
+  } catch {
+    // ignore toast popup fallback errors
+  }
 }
 
 async function createWindow() {
@@ -80,7 +272,7 @@ async function createWindow() {
     minHeight: 640,
     title: "GramBasket Employee",
     icon: iconPath,
-    backgroundColor: "#f8fafc",
+    backgroundColor: "#0f172a",
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -88,6 +280,13 @@ async function createWindow() {
       nodeIntegration: false,
       backgroundThrottling: false,
     },
+  });
+
+  mainWindow.on("close", () => {
+    stampLastActiveOnClose();
+  });
+  mainWindow.on("closed", () => {
+    mainWindow = null;
   });
 
   // Allow camera, microphone, notifications, and screen share inside Electron app
@@ -130,16 +329,38 @@ async function createWindow() {
     }
   });
 
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (appBaseUrl && url.startsWith(appBaseUrl)) {
+  const attachChildWindowHandlers = (win) => {
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      const isInternal = (appBaseUrl && url.startsWith(appBaseUrl)) || (process.env.VITE_DEV_URL && url.startsWith(process.env.VITE_DEV_URL));
+      if (isInternal) {
+        return {
+          action: "allow",
+          overrideBrowserWindowOptions: {
+            width: 1240,
+            height: 780,
+            minWidth: 760,
+            minHeight: 540,
+            title: "GramBasket Call & Meet",
+            icon: iconPath,
+            backgroundColor: "#1b1c20",
+            autoHideMenuBar: true,
+            webPreferences: {
+              preload: path.join(__dirname, "preload.cjs"),
+              contextIsolation: true,
+              nodeIntegration: false,
+              backgroundThrottling: false,
+            },
+          },
+        };
+      }
+      if (url.startsWith("http://") || url.startsWith("https://")) {
+        shell.openExternal(url);
+        return { action: "deny" };
+      }
       return { action: "allow" };
-    }
-    if (url.startsWith("http://") || url.startsWith("https://")) {
-      shell.openExternal(url);
-      return { action: "deny" };
-    }
-    return { action: "allow" };
-  });
+    });
+  };
+  attachChildWindowHandlers(mainWindow);
 
   const devUrl = process.env.VITE_DEV_URL;
   if (devUrl) {
@@ -150,40 +371,40 @@ async function createWindow() {
   }
 }
 
-function resolveToastIconPath() {
-  try {
-    const src = path.join(__dirname, "icon.png");
-    const dst = path.join(app.getPath("userData"), "gbt_toast_icon.png");
-    if (fs.existsSync(src)) {
-      if (!fs.existsSync(dst)) {
-        fs.copyFileSync(src, dst);
-      }
-      return dst;
-    }
-  } catch {
-    // fallback
-  }
-  return path.join(__dirname, "icon.png");
-}
+ipcMain.on("gbt:get-auth-sync", (evt) => {
+  evt.returnValue = readAuthStateFile();
+});
+
+ipcMain.on("gbt:set-auth", (_evt, payload) => {
+  writeAuthStateFile(payload);
+});
+
+ipcMain.on("gbt:clear-auth", () => {
+  writeAuthStateFile({});
+});
 
 ipcMain.on("gbt:notify", (_evt, payload) => {
   try {
-    if (mainWindow && !mainWindow.isFocused()) {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) {
       mainWindow.flashFrame(true);
     }
+    showCustomDesktopToast(payload);
     if (Notification.isSupported()) {
       const n = new Notification({
         title: payload?.title || "GramBasket Employee",
         body: payload?.body || "",
         icon: resolveToastIconPath(),
-        silent: false,
+        silent: true,
       });
       n.on("click", () => {
-        if (mainWindow) {
+        if (mainWindow && !mainWindow.isDestroyed()) {
           if (mainWindow.isMinimized()) mainWindow.restore();
           mainWindow.show();
           mainWindow.focus();
           mainWindow.flashFrame(false);
+          if (payload?.linkPath) {
+            mainWindow.webContents.send("gbt:navigate", payload.linkPath);
+          }
         }
       });
       n.show();
@@ -201,6 +422,7 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", () => {
+  stampLastActiveOnClose();
   if (staticServer) {
     try {
       staticServer.close();

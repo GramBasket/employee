@@ -44,17 +44,24 @@ export async function unregisterEmployeePushToken(authToken) {
   }
 }
 
-export function showBrowserOrDesktopNotification(title, body, linkPath = "/dashboard") {
+export function showBrowserOrDesktopNotification(
+  title,
+  body,
+  linkPath = "/dashboard",
+  category = "GramBasket Employee"
+) {
   try {
     if (typeof window === "undefined") return;
     if (window.gbtDesktop?.notify) {
-      window.gbtDesktop.notify({ title, body, linkPath });
+      window.gbtDesktop.notify({ title, body, linkPath, category });
       return;
     }
     if (typeof Notification !== "undefined" && Notification.permission === "granted") {
       const n = new Notification(title, {
         body,
         icon: "/logononame.png",
+        badge: "/logononame.png",
+        tag: linkPath,
       });
       n.onclick = () => {
         window.focus?.();
