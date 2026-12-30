@@ -1,7 +1,7 @@
 /**
  * Authenticated WebSocket client for `/ws/employee/?token=<jwt>`.
  * Powers real-time notification alerts, Teams presence updates,
- * live chat messages, and WebRTC call signaling.
+ * live chat messages, and WebRTC call signaling with lossless pub/sub listeners.
  */
 import { API_BASE } from "./env";
 
@@ -24,12 +24,14 @@ export function buildEmployeeWsUrl(token) {
   return `${baseOrigin}/ws/employee/?token=${encodeURIComponent(token)}`;
 }
 
-export function createEmployeeSocket(token, onEvent) {
+export function createEmployeeSocket(token, onEvent, onOpenCallback) {
   let ws = null;
   let closedByClient = false;
   let retryTimer = null;
   let pingTimer = null;
   let backoffMs = 1000;
+  const listeners = new Set();
+  if (typeof onEvent === "function") listeners.add(onEvent);
 
   const connect = () => {
     if (closedByClient || !token) return;
@@ -50,13 +52,24 @@ export function createEmployeeSocket(token, onEvent) {
           ws.send(JSON.stringify({ type: "ping" }));
         }
       }, 25000);
+      try {
+        onOpenCallback?.();
+      } catch {
+        // ignore
+      }
     };
 
     ws.onmessage = (evt) => {
       try {
         const data = JSON.parse(evt.data);
         if (data?.event && data.event !== "pong") {
-          onEvent?.(data);
+          listeners.forEach((fn) => {
+            try {
+              fn(data);
+            } catch {
+              // ignore individual listener error
+            }
+          });
         }
       } catch {
         // ignore invalid frames
@@ -92,8 +105,17 @@ export function createEmployeeSocket(token, onEvent) {
       }
       return false;
     },
+    subscribe(fn) {
+      if (typeof fn !== "function") return () => {};
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    isOpen() {
+      return Boolean(ws && ws.readyState === WebSocket.OPEN);
+    },
     close() {
       closedByClient = true;
+      listeners.clear();
       if (retryTimer) clearTimeout(retryTimer);
       if (pingTimer) clearInterval(pingTimer);
       try {

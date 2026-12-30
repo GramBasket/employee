@@ -188,10 +188,12 @@ export async function initEmployeePushNotifications(authToken, onAlert) {
       playEmployeeNotificationChime();
       const title = payload?.notification?.title || "Employee Hub Alert";
       const body = payload?.notification?.body || "";
+      const link = payload?.data?.link_url || "/dashboard";
+      showBrowserOrDesktopNotification(title, body, link);
       onAlert?.({
         title,
         body,
-        link: payload?.data?.link_url || "/dashboard",
+        link,
         notif_type: payload?.data?.notif_type || "system",
       });
     });

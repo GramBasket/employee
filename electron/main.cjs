@@ -150,18 +150,40 @@ async function createWindow() {
   }
 }
 
+function resolveToastIconPath() {
+  try {
+    const src = path.join(__dirname, "icon.png");
+    const dst = path.join(app.getPath("userData"), "gbt_toast_icon.png");
+    if (fs.existsSync(src)) {
+      if (!fs.existsSync(dst)) {
+        fs.copyFileSync(src, dst);
+      }
+      return dst;
+    }
+  } catch {
+    // fallback
+  }
+  return path.join(__dirname, "icon.png");
+}
+
 ipcMain.on("gbt:notify", (_evt, payload) => {
   try {
+    if (mainWindow && !mainWindow.isFocused()) {
+      mainWindow.flashFrame(true);
+    }
     if (Notification.isSupported()) {
       const n = new Notification({
         title: payload?.title || "GramBasket Employee",
         body: payload?.body || "",
-        icon: path.join(__dirname, "icon.png"),
+        icon: resolveToastIconPath(),
+        silent: false,
       });
       n.on("click", () => {
         if (mainWindow) {
           if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
           mainWindow.focus();
+          mainWindow.flashFrame(false);
         }
       });
       n.show();

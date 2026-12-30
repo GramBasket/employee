@@ -35,7 +35,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { actOnCallSession } from "../services/api";
+import { actOnCallSession, fetchCallIceServers } from "../services/api";
 import {
   startIncomingCallRingtone,
   stopIncomingCallRingtone,
@@ -57,6 +57,7 @@ const RTC_CONFIG = {
   iceServers: [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun2.l.google.com:19302" },
     { urls: "stun:stun.cloudflare.com:3478" },
   ],
   iceCandidatePoolSize: 8,
@@ -158,21 +159,28 @@ function SpeakingEqualizer({ active }) {
   );
 }
 
-function RemoteAudioSink({ stream, speakerId, muted }) {
+function RemoteAudioSink({ stream, speakerId, muted, trackVer = 0 }) {
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current;
     if (!el || !stream) return;
-    el.srcObject = stream;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    el.muted = Boolean(muted);
+    if (!muted) {
+      el.play?.().catch(() => {});
+    }
     if (speakerId && typeof el.setSinkId === "function") {
       el.setSinkId(speakerId).catch(() => {});
     }
-  }, [stream, speakerId]);
+  }, [stream, speakerId, muted, trackVer]);
   return <audio ref={ref} autoPlay playsInline muted={muted} className="hidden" />;
 }
 
 function VoiceParticipantCard({
   stream,
+  trackVer = 0,
   label,
   muted = false,
   peerMicOff = false,
@@ -194,7 +202,9 @@ function VoiceParticipantCard({
           : "border-slate-700/80"
       }`}
     >
-      {!muted && stream && <RemoteAudioSink stream={stream} speakerId={speakerId} muted={holdActive} />}
+      {!muted && stream && (
+        <RemoteAudioSink stream={stream} speakerId={speakerId} muted={holdActive} trackVer={trackVer} />
+      )}
       <div className="relative">
         {speaking && (
           <span className="absolute -inset-2 rounded-full border-2 border-emerald-400/70 animate-ping pointer-events-none" />
@@ -256,6 +266,7 @@ function VoiceParticipantCard({
 
 function VideoTile({
   stream,
+  trackVer = 0,
   label,
   muted = false,
   pinned = false,
@@ -274,11 +285,15 @@ function VideoTile({
   useEffect(() => {
     const el = ref.current;
     if (!el || !stream) return;
-    el.srcObject = stream;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    el.muted = Boolean(muted);
+    el.play?.().catch(() => {});
     if (!muted && speakerId && typeof el.setSinkId === "function") {
       el.setSinkId(speakerId).catch(() => {});
     }
-  }, [stream, speakerId, muted]);
+  }, [stream, speakerId, muted, trackVer]);
 
   const hasLiveVideo =
     stream && stream.getVideoTracks().some((t) => t.readyState === "live" && t.enabled) && !peerCamOff;
@@ -405,6 +420,9 @@ export default function CallOverlay({
   const screenStreamRef = useRef(null);
   const peersRef = useRef({});
   const pendingIceRef = useRef({});
+  const makingOfferRef = useRef({});
+  const localReadyRef = useRef(false);
+  const iceServersRef = useRef(RTC_CONFIG.iceServers);
   const recognitionRef = useRef(null);
 
   const myId = profile?.id;
@@ -447,6 +465,8 @@ export default function CallOverlay({
     });
     peersRef.current = {};
     pendingIceRef.current = {};
+    makingOfferRef.current = {};
+    localReadyRef.current = false;
     setRemotePeers({});
     setRosterMap({});
     if (localStreamRef.current) {
@@ -712,18 +732,49 @@ export default function CallOverlay({
     }
   };
 
+  const sendOfferToPeer = async (peerId, peerName = `Member #${peerId}`) => {
+    const pc = await getOrCreatePeer(peerId, peerName);
+    if (!pc || makingOfferRef.current[peerId]) return;
+    if (pc.signalingState !== "stable") return;
+    try {
+      makingOfferRef.current[peerId] = true;
+      const offer = await pc.createOffer({
+        offerToReceiveAudio: true,
+        offerToReceiveVideo: !isVoiceOnly,
+      });
+      if (pc.signalingState !== "stable") return;
+      await pc.setLocalDescription(offer);
+      wsClient?.send?.({
+        type: "webrtc.offer",
+        call_id: activeCall?.call_id,
+        target_employee_id: peerId,
+        sdp: pc.localDescription,
+      });
+    } catch {
+      // ignore transient negotiation error
+    } finally {
+      makingOfferRef.current[peerId] = false;
+    }
+  };
+
   const getOrCreatePeer = async (peerId, peerName = `Member #${peerId}`) => {
     if (peersRef.current[peerId]) return peersRef.current[peerId];
     // Large-meeting safeguard: cap simultaneous WebRTC full-mesh video connections at MAX_FULL_MESH_VIDEO_PEERS
     if (Object.keys(peersRef.current).length >= MAX_FULL_MESH_VIDEO_PEERS) {
       return null;
     }
-    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const pc = new RTCPeerConnection({
+      ...RTC_CONFIG,
+      iceServers: iceServersRef.current || RTC_CONFIG.iceServers,
+    });
     peersRef.current[peerId] = pc;
 
     const stream = localStreamRef.current || (await ensureLocalMedia(!isVoiceOnly));
     if (stream) {
-      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+      stream.getTracks().forEach((track) => {
+        const already = pc.getSenders().some((s) => s.track === track);
+        if (!already) pc.addTrack(track, stream);
+      });
     }
 
     pc.onicecandidate = (evt) => {
@@ -737,19 +788,35 @@ export default function CallOverlay({
       }
     };
 
+    pc.oniceconnectionstatechange = () => {
+      const st = pc.iceConnectionState;
+      if (st === "failed" || st === "disconnected") {
+        try {
+          pc.restartIce?.();
+        } catch {}
+      }
+    };
+
     pc.ontrack = (evt) => {
-      const [remoteStream] = evt.streams;
-      if (remoteStream) {
+      const incoming = evt.streams?.[0] || new MediaStream([evt.track]);
+      const bumpPeer = () => {
+        const cloned = new MediaStream(incoming.getTracks());
         setRemotePeers((prev) => ({
           ...prev,
           [peerId]: {
-            stream: remoteStream,
+            stream: cloned,
+            trackVer: (prev[peerId]?.trackVer || 0) + 1,
             name: prev[peerId]?.name || rosterMap[peerId]?.full_name || peerName,
             micOn: prev[peerId]?.micOn ?? true,
             camOn: prev[peerId]?.camOn ?? true,
             handRaised: prev[peerId]?.handRaised ?? false,
           },
         }));
+      };
+      bumpPeer();
+      if (evt.track) {
+        evt.track.onunmute = bumpPeer;
+        evt.track.onended = bumpPeer;
       }
     };
 
@@ -762,6 +829,7 @@ export default function CallOverlay({
       return;
     }
     let mounted = true;
+    localReadyRef.current = false;
     const initMic = activeCall._initialMicOn ?? true;
     const initCam = activeCall.call_type === "video" ? (activeCall._initialCamOn ?? true) : false;
     const initMicId = activeCall._initialMicId || "";
@@ -775,11 +843,20 @@ export default function CallOverlay({
     wsClient?.send?.({ type: "call.subscribe", call_id: activeCall.call_id });
 
     (async () => {
-      await ensureLocalMedia(activeCall.call_type === "video", initMicId, initCamId, initMic, initCam);
+      const [servers] = await Promise.all([
+        fetchCallIceServers(token).catch(() => RTC_CONFIG.iceServers),
+        ensureLocalMedia(activeCall.call_type === "video", initMicId, initCamId, initMic, initCam),
+      ]);
       if (!mounted) return;
+      if (Array.isArray(servers) && servers.length > 0) {
+        iceServersRef.current = servers;
+      }
       if (initEffect !== "none" && activeCall.call_type === "video") {
         await applyBackgroundEffect(initEffect);
       }
+      localReadyRef.current = true;
+      wsClient?.send?.({ type: "webrtc.ready", call_id: activeCall.call_id });
+
       const others = (activeCall.active_participant_ids || [])
         .filter((id) => id !== myId)
         .slice(0, MAX_FULL_MESH_VIDEO_PEERS);
@@ -787,16 +864,7 @@ export default function CallOverlay({
       await Promise.all(
         others.map(async (peerId) => {
           if (myId < peerId) {
-            const pc = await getOrCreatePeer(peerId);
-            if (!pc) return;
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            wsClient?.send?.({
-              type: "webrtc.offer",
-              call_id: activeCall.call_id,
-              target_employee_id: peerId,
-              sdp: offer,
-            });
+            await sendOfferToPeer(peerId);
           }
         })
       );
@@ -806,9 +874,9 @@ export default function CallOverlay({
     };
   }, [activeCall?.call_id]);
 
-  useEffect(() => {
-    if (!lastWsEvent || !activeCall) return;
-    const ev = lastWsEvent;
+  const wsCallHandlerRef = useRef(null);
+  wsCallHandlerRef.current = (ev) => {
+    if (!ev || !activeCall) return;
 
     if (ev.call?.call_id === activeCall.call_id) {
       if (Array.isArray(ev.call.active_roster)) {
@@ -844,16 +912,9 @@ export default function CallOverlay({
           [peerId]: prev[peerId] || { id: peerId, full_name: ev.actor_name || `Member #${peerId}` },
         }));
         (async () => {
-          const pc = await getOrCreatePeer(peerId, ev.actor_name);
-          if (pc && myId < peerId) {
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            wsClient?.send?.({
-              type: "webrtc.offer",
-              call_id: activeCall.call_id,
-              target_employee_id: peerId,
-              sdp: offer,
-            });
+          await getOrCreatePeer(peerId, ev.actor_name);
+          if (myId < peerId) {
+            await sendOfferToPeer(peerId, ev.actor_name);
           }
         })();
         return;
@@ -865,6 +926,7 @@ export default function CallOverlay({
           delete peersRef.current[ev.actor_employee_id];
         }
         delete pendingIceRef.current[ev.actor_employee_id];
+        delete makingOfferRef.current[ev.actor_employee_id];
         setRemotePeers((prev) => {
           const copy = { ...prev };
           delete copy[ev.actor_employee_id];
@@ -901,9 +963,22 @@ export default function CallOverlay({
 
     (async () => {
       try {
-        if (ev.event === "webrtc.offer" && ev.sdp) {
+        if (ev.event === "webrtc.ready") {
+          const pc = await getOrCreatePeer(fromId, ev.from_full_name);
+          if (pc && (myId < fromId || pc.iceConnectionState === "new")) {
+            await sendOfferToPeer(fromId, ev.from_full_name);
+          }
+          broadcastMediaState({});
+        } else if (ev.event === "webrtc.offer" && ev.sdp) {
           const pc = await getOrCreatePeer(fromId, ev.from_full_name);
           if (!pc) return;
+          const polite = myId > fromId;
+          const offerCollision =
+            makingOfferRef.current[fromId] || pc.signalingState !== "stable";
+          if (offerCollision) {
+            if (!polite) return;
+            await pc.setLocalDescription({ type: "rollback" }).catch(() => {});
+          }
           await pc.setRemoteDescription(new RTCSessionDescription(ev.sdp));
           await flushPendingIce(fromId, pc);
           const ans = await pc.createAnswer();
@@ -912,16 +987,16 @@ export default function CallOverlay({
             type: "webrtc.answer",
             call_id: activeCall.call_id,
             target_employee_id: fromId,
-            sdp: ans,
+            sdp: pc.localDescription,
           });
         } else if (ev.event === "webrtc.answer" && ev.sdp) {
           const pc = peersRef.current[fromId];
-          if (pc) {
+          if (pc && pc.signalingState === "have-local-offer") {
             await pc.setRemoteDescription(new RTCSessionDescription(ev.sdp));
             await flushPendingIce(fromId, pc);
           }
         } else if (ev.event === "webrtc.ice" && ev.candidate) {
-          const pc = peersRef.current[fromId];
+          const pc = await getOrCreatePeer(fromId, ev.from_full_name);
           if (pc && pc.remoteDescription) {
             await pc.addIceCandidate(new RTCIceCandidate(ev.candidate));
           } else {
@@ -962,7 +1037,18 @@ export default function CallOverlay({
         // ignore transient ICE race
       }
     })();
-  }, [lastWsEvent, activeCall?.call_id, captionsOn]);
+  };
+
+  useEffect(() => {
+    if (!activeCall) return undefined;
+    if (wsClient?.subscribe) {
+      return wsClient.subscribe((ev) => wsCallHandlerRef.current?.(ev));
+    }
+    if (lastWsEvent) {
+      wsCallHandlerRef.current?.(lastWsEvent);
+    }
+    return undefined;
+  }, [wsClient, activeCall?.call_id, lastWsEvent]);
 
   const toggleMic = () => {
     const tracks = localStreamRef.current?.getAudioTracks() || [];
@@ -1170,6 +1256,7 @@ export default function CallOverlay({
       map.set(String(pid), {
         id: String(pid),
         stream: info.stream,
+        trackVer: info.trackVer || 0,
         label: `${info.name}${info.screenSharing ? " • Presenting" : ""}`,
         muted: false,
         isLocal: false,
@@ -1416,6 +1503,7 @@ export default function CallOverlay({
                 <VoiceParticipantCard
                   key={t.id}
                   stream={t.stream}
+                  trackVer={t.trackVer || 0}
                   label={t.label}
                   muted={t.muted}
                   peerMicOff={t.peerMicOff}

@@ -350,15 +350,38 @@ export default function App() {
         setWorkspace(null);
         return;
       }
-      setToken("");
-      setWorkspace(null);
-      setProfileHint(null);
-      setMustChangePassword(false);
-      setOnboardingRequired(false);
-      localStorage.removeItem(TOKEN_KEY);
-      localStorage.removeItem(PROFILE_HINT_KEY);
+      if (err?.status === 401 || err?.status === 403) {
+        setToken("");
+        setWorkspace(null);
+        setProfileHint(null);
+        setMustChangePassword(false);
+        setOnboardingRequired(false);
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(PROFILE_HINT_KEY);
+      }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const presenceStatusRef = useRef("available");
+  presenceStatusRef.current = workspace?.profile?.presence_status || "available";
+  const myProfileIdRef = useRef(null);
+  myProfileIdRef.current = workspace?.profile?.id || profileHint?.id || null;
+  const recentNotifKeysRef = useRef(new Set());
+
+  const fireDesktopAlert = (dedupeKey, title, body, linkPath) => {
+    if (dedupeKey) {
+      if (recentNotifKeysRef.current.has(dedupeKey)) return;
+      recentNotifKeysRef.current.add(dedupeKey);
+      if (recentNotifKeysRef.current.size > 150) {
+        const first = recentNotifKeysRef.current.values().next().value;
+        recentNotifKeysRef.current.delete(first);
+      }
+    }
+    if (presenceStatusRef.current !== "dnd") {
+      playEmployeeNotificationChime();
+      showBrowserOrDesktopNotification(title, body, linkPath);
     }
   };
 
@@ -377,42 +400,71 @@ export default function App() {
       if (typeof fn === "function") cleanupPush = fn;
     });
 
-    const sock = createEmployeeSocket(token, (evt) => {
-      setLastWsEvent(evt);
-      if (evt.event === "notification.created" && evt.notification) {
-        const myPresence = workspace?.profile?.presence_status;
-        if (myPresence !== "dnd") {
-          playEmployeeNotificationChime();
-          showBrowserOrDesktopNotification(
-            evt.notification.title,
-            evt.notification.message,
-            evt.notification.link_path
+    const sock = createEmployeeSocket(
+      token,
+      (evt) => {
+        setLastWsEvent(evt);
+        if (evt.event === "notification.created" && evt.notification) {
+          const n = evt.notification;
+          fireDesktopAlert(
+            `notif-${n.id}`,
+            n.title,
+            n.message,
+            n.link_path || "/inbox"
           );
+          setLiveToast({
+            title: n.title,
+            body: n.message,
+            link: n.link_path || "/inbox",
+          });
+          setTimeout(() => setLiveToast(null), 6000);
+          setWorkspace((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  unread_notifications_count: (prev.unread_notifications_count || 0) + 1,
+                  notifications: [n, ...(prev.notifications || [])],
+                }
+              : prev
+          );
+        } else if (evt.event === "chat.message" && evt.message) {
+          const msg = evt.message;
+          if (msg.sender && msg.sender !== myProfileIdRef.current) {
+            fireDesktopAlert(
+              `chat-${msg.id}`,
+              msg.sender_name || "New Team Message",
+              msg.body || (msg.attachment_name ? `Shared ${msg.attachment_name}` : "New message"),
+              "/chat"
+            );
+          }
+        } else if (evt.event === "call.incoming" && evt.call) {
+          setIncomingCall(evt.call);
+          fireDesktopAlert(
+            `call-${evt.call.call_id}`,
+            evt.call.call_type === "video" ? "Incoming Video Call" : "Incoming Voice Call",
+            `${evt.call.initiator_name || "Teammate"} • ${evt.call.title || "Call"}`,
+            `/meet/${evt.call.call_id}`
+          );
+        } else if (evt.event === "call.end" || evt.event === "call.decline") {
+          setIncomingCall((prev) => (prev?.call_id === evt.call?.call_id ? null : prev));
         }
-        setLiveToast({
-          title: evt.notification.title,
-          body: evt.notification.message,
-          link: evt.notification.link_path || "/inbox",
-        });
-        setTimeout(() => setLiveToast(null), 6000);
-        setWorkspace((prev) =>
-          prev
-            ? {
-                ...prev,
-                unread_notifications_count: (prev.unread_notifications_count || 0) + 1,
-                notifications: [evt.notification, ...(prev.notifications || [])],
-              }
-            : prev
-        );
-      } else if (evt.event === "call.incoming" && evt.call) {
-        setIncomingCall(evt.call);
-      } else if (evt.event === "call.end" || evt.event === "call.decline") {
-        setIncomingCall((prev) => (prev?.call_id === evt.call?.call_id ? null : prev));
+      },
+      () => {
+        // Refresh unread state cleanly on WebSocket reconnect
+        loadWorkspace(token);
       }
-    });
+    );
     setWsClient(sock);
 
+    // Fallback sync only when WebSocket is disconnected (zero polling load while connected)
+    const fallbackTimer = setInterval(() => {
+      if (!sock.isOpen()) {
+        loadWorkspace(token);
+      }
+    }, 25000);
+
     return () => {
+      clearInterval(fallbackTimer);
       cleanupPush?.();
       sock.close();
       setWsClient(null);
@@ -1192,12 +1244,12 @@ export default function App() {
               )}
             </button>
 
-            <ThemeToggle />
-            <span className="hidden sm:inline-block px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold uppercase">
+            <ThemeToggle compact />
+            <span className="hidden md:inline-block px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold uppercase">
               {effectiveRole}
             </span>
-            <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-mono font-bold inline-flex items-center gap-1">
-              <BadgeCheck className="w-3.5 h-3.5" /> {profile?.employee_code}
+            <span className="px-2 sm:px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] sm:text-[11px] font-mono font-bold inline-flex items-center gap-1 shrink-0">
+              <BadgeCheck className="w-3 sm:w-3.5 h-3 sm:h-3.5" /> {profile?.employee_code}
             </span>
           </div>
         </header>
@@ -1205,7 +1257,13 @@ export default function App() {
         {/* Scrollable Workspace Area */}
         <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pb-20 lg:pb-0">
           <div className="min-h-full flex flex-col justify-between">
-            <div className="w-full p-3 sm:p-5 space-y-5">
+            <div
+              className={
+                resolvedTab === "chat"
+                  ? "w-full h-full flex-1 p-0 sm:p-2 space-y-2"
+                  : "w-full p-3 sm:p-5 space-y-5"
+              }
+            >
             {appUpdateInfo && (!updateDismissed || appUpdateInfo.force_update) && (
               <AppUpdateBanner
                 updateInfo={appUpdateInfo}
@@ -2849,7 +2907,7 @@ export default function App() {
             )}
           </div>
 
-            {!isAndroidNative && !isElectronApp() && (
+            {!isAndroidNative && !isElectronApp() && resolvedTab !== "chat" && resolvedTab !== "meet" && (
               <footer className="mt-6 mx-3 sm:mx-6 mb-4 glass-surface rounded-2xl px-4 sm:px-6 py-3.5 text-[11px] text-slate-500 dark:text-slate-400 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span>© 2026 GramBasket Private Limited • CIN: U47912AP2025PTC120233 • Palnadu, AP</span>

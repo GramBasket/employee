@@ -293,17 +293,18 @@ export default function ChatPage({
     }
   }, [messages.length]);
 
-  // Live 2-way WebSocket events (zero HTTP polling)
-  useEffect(() => {
-    if (!lastWsEvent) return;
-    if (lastWsEvent.event === "presence.updated") {
+  // Live 2-way WebSocket events (lossless pub/sub subscription so rapid events never get dropped)
+  const wsHandlerRef = useRef(null);
+  wsHandlerRef.current = (ev) => {
+    if (!ev) return;
+    if (ev.event === "presence.updated") {
       setDirectory((prev) => {
         const next = prev.map((d) =>
-          d.id === lastWsEvent.employee_id
+          d.id === ev.employee_id
             ? {
                 ...d,
-                presence_status: lastWsEvent.presence_status,
-                presence_note: lastWsEvent.presence_note,
+                presence_status: ev.presence_status,
+                presence_note: ev.presence_note,
               }
             : d
         );
@@ -314,24 +315,24 @@ export default function ChatPage({
         prev.map((r) => ({
           ...r,
           members: (r.members || []).map((m) =>
-            m.id === lastWsEvent.employee_id
-              ? { ...m, presence_status: lastWsEvent.presence_status }
+            m.id === ev.employee_id
+              ? { ...m, presence_status: ev.presence_status }
               : m
           ),
         }))
       );
-    } else if (lastWsEvent.event === "chat.typing") {
+    } else if (ev.event === "chat.typing") {
       if (
         selectedRoom &&
-        lastWsEvent.room_id === selectedRoom.id &&
-        lastWsEvent.employee_id !== profile?.id
+        ev.room_id === selectedRoom.id &&
+        ev.employee_id !== profile?.id
       ) {
-        setTypingUser(lastWsEvent.is_typing ? lastWsEvent.full_name : "");
+        setTypingUser(ev.is_typing ? ev.full_name : "");
         if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
         typingTimeoutRef.current = setTimeout(() => setTypingUser(""), 2600);
       }
-    } else if (lastWsEvent.event === "chat.react") {
-      const { message_id, emoji, full_name } = lastWsEvent;
+    } else if (ev.event === "chat.react") {
+      const { message_id, emoji, full_name } = ev;
       if (message_id && emoji) {
         setReactionsMap((prev) => {
           const forMsg = { ...(prev[message_id] || {}) };
@@ -344,9 +345,9 @@ export default function ChatPage({
           return { ...prev, [message_id]: forMsg };
         });
       }
-    } else if (lastWsEvent.event === "chat.message") {
-      const msg = lastWsEvent.message;
-      if (selectedRoom && lastWsEvent.room_id === selectedRoom.id) {
+    } else if (ev.event === "chat.message") {
+      const msg = ev.message;
+      if (selectedRoom && ev.room_id === selectedRoom.id) {
         setTypingUser("");
         setMessages((prev) => {
           if (prev.some((m) => m.id === msg.id)) return prev;
@@ -359,7 +360,7 @@ export default function ChatPage({
       setRooms((prev) => {
         const next = prev
           .map((r) => {
-            if (r.id !== lastWsEvent.room_id) return r;
+            if (r.id !== ev.room_id) return r;
             const isActive = selectedRoom?.id === r.id;
             return {
               ...r,
@@ -369,12 +370,12 @@ export default function ChatPage({
             };
           })
           .sort((a, b) =>
-            a.id === lastWsEvent.room_id ? -1 : b.id === lastWsEvent.room_id ? 1 : 0
+            a.id === ev.room_id ? -1 : b.id === ev.room_id ? 1 : 0
           );
         setCached("chat_rooms", next);
         return next;
       });
-    } else if (lastWsEvent.event === "chat.room_added") {
+    } else if (ev.event === "chat.room_added") {
       fetchChatRooms(token)
         .then((rms) => {
           setRooms(rms);
@@ -382,7 +383,17 @@ export default function ChatPage({
         })
         .catch(() => {});
     }
-  }, [lastWsEvent]);
+  };
+
+  useEffect(() => {
+    if (wsClient?.subscribe) {
+      return wsClient.subscribe((ev) => wsHandlerRef.current?.(ev));
+    }
+    if (lastWsEvent) {
+      wsHandlerRef.current?.(lastWsEvent);
+    }
+    return undefined;
+  }, [wsClient, lastWsEvent]);
 
   const selectRoomAndOpen = (room) => {
     setSelectedRoom(room);
@@ -611,7 +622,7 @@ export default function ChatPage({
         </div>
       )}
 
-      <div className="glass-surface rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-[330px_1fr] h-[calc(100dvh-11.5rem)] lg:h-[calc(100dvh-10.5rem)] min-h-[500px]">
+      <div className="glass-surface rounded-none sm:rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-[290px_1fr] h-[calc(100dvh-7.25rem)] lg:h-[calc(100dvh-4.75rem)] min-h-[480px]">
         {/* Left Rail: Conversations + People */}
         <div
           className={`${
@@ -1079,7 +1090,7 @@ export default function ChatPage({
                           )}
 
                           <div
-                            className={`flex flex-col ${isMe ? "items-end" : "items-start"} max-w-[84%] sm:max-w-[74%]`}
+                            className={`flex flex-col ${isMe ? "items-end" : "items-start"} max-w-[88%] sm:max-w-[78%] lg:max-w-[72%]`}
                           >
                             {!groupedWithPrev && !isMe && (
                               <div className="text-[10px] text-slate-500 dark:text-slate-400 font-bold mb-0.5 px-1 flex items-center gap-1.5">

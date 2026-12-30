@@ -1,7 +1,7 @@
 import { API_BASE } from "./env";
 import { isElectronApp, isNativeAndroidApp } from "./platform";
 
-export const APP_VERSION = "1.0.0";
+export const APP_VERSION = "1.0.1";
 
 export function getAppDownloadUrl(platform) {
   return `${API_BASE}/employees/app/download/${platform}/`;

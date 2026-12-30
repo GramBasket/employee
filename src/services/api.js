@@ -1058,6 +1058,28 @@ export async function fetchChatAttachmentBlob(token, messageId, inline = true) {
   };
 }
 
+export async function fetchCallIceServers(token) {
+  const fallback = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" },
+  ];
+  try {
+    const { ok, data } = await secureRequest(`${API_BASE}/employees/calls/ice-servers/`, {
+      token,
+      encryptResponse: true,
+      apiBase: API_BASE,
+      dedupe: false,
+    });
+    if (ok && Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
+      return data.iceServers;
+    }
+  } catch {
+    // use fallback STUN list
+  }
+  return fallback;
+}
+
 export async function fetchActiveCalls(token) {
   const { ok, status, data } = await secureRequest(`${API_BASE}/employees/calls/`, {
     token,
