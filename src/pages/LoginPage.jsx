@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import TurnstileWidget from "../components/TurnstileWidget";
 import ThemeToggle from "../components/ThemeToggle";
+import { getAppDownloadUrl } from "../utils/appVersion";
+import { isElectronApp, isNativeAndroidApp } from "../utils/platform";
 import {
   employeeForgotPassword,
   employeeLogin,
@@ -802,10 +804,30 @@ export default function LoginPage({ onSuccess }) {
         </div>
       </div>
 
-      <footer className="bg-white/80 dark:bg-slate-950/90 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-4 py-3 text-[11px] text-slate-600 dark:text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-1">
-        <div>© 2026 GramBasket Private Limited • CIN: U47912AP2025PTC120233</div>
-        <div>Official HR: hr@grambasket.in • Made in Palnadu</div>
-      </footer>
+      {!isNativeAndroidApp() && !isElectronApp() && (
+        <footer className="bg-white/80 dark:bg-slate-950/90 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-4 py-3 text-[11px] text-slate-600 dark:text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-2">
+          <div>© 2026 GramBasket Private Limited • CIN: U47912AP2025PTC120233</div>
+          <div className="flex flex-wrap items-center gap-3">
+            <a
+              href={getAppDownloadUrl("android")}
+              download="GramBasket-Employee.apk"
+              className="font-bold text-emerald-700 dark:text-emerald-400 hover:underline"
+            >
+              📱 Download Android App (.apk)
+            </a>
+            <span>•</span>
+            <a
+              href={getAppDownloadUrl("windows")}
+              download="GramBasket-Employee-Setup.exe"
+              className="font-bold text-brand-600 dark:text-indigo-400 hover:underline"
+            >
+              💻 Download Windows Installer (.exe)
+            </a>
+            <span>•</span>
+            <span>Official HR: hr@grambasket.in</span>
+          </div>
+        </footer>
+      )}
     </div>
   );
 }

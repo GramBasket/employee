@@ -1,15 +1,23 @@
 import React, { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   Clock,
   ClipboardList,
   LifeBuoy,
   Loader2,
   MessageSquare,
+  ShieldCheck,
   Users,
   X,
 } from "lucide-react";
-import { decideTicket, managerFetchWorkspace, managerReviewLeave } from "../services/api";
+import {
+  decideTicket,
+  managerFetchWorkspace,
+  managerReviewAttendanceRequest,
+  managerReviewLeave,
+  managerUnsuspendEmployee,
+} from "../services/api";
 
 export default function ManagerPanelPage({ token, onOpenWorkHub }) {
   const [data, setData] = useState(null);
@@ -73,8 +81,41 @@ export default function ManagerPanelPage({ token, onOpenWorkHub }) {
   const leaveReviews = data?.leave_reviews || [];
   const tickets = data?.tickets || [];
   const attToday = data?.team_attendance_today || [];
+  const pendingLateReqs = data?.pending_late_requests || [];
+  const suspendedTeam = team.filter((m) => m.is_suspended);
   const workLogs = data?.team_work_logs || [];
   const pendingForManager = leaveReviews.filter((l) => l.workflow_stage === "manager_review");
+
+  const handleLateReqDecision = async (reqId, decisionChoice) => {
+    try {
+      await managerReviewAttendanceRequest(
+        token,
+        reqId,
+        decisionChoice,
+        decisionChoice === "approved" ? "Late check-in approved by Manager." : "Late check-in declined."
+      );
+      setData((prev) => ({
+        ...prev,
+        pending_late_requests: (prev?.pending_late_requests || []).filter((r) => r.id !== reqId),
+      }));
+    } catch (err) {
+      alert(err.message || "Could not process late check-in request.");
+    }
+  };
+
+  const handleUnsuspend = async (emp) => {
+    try {
+      await managerUnsuspendEmployee(token, emp.id, "Suspension removed by Manager.");
+      setData((prev) => ({
+        ...prev,
+        team: (prev?.team || []).map((m) =>
+          m.id === emp.id ? { ...m, is_suspended: false, suspension_reason: "" } : m
+        ),
+      }));
+    } catch (err) {
+      alert(err.message || "Could not remove suspension.");
+    }
+  };
 
   const handleSubmitTicketReview = async (e) => {
     e.preventDefault();
@@ -120,6 +161,86 @@ export default function ManagerPanelPage({ token, onOpenWorkHub }) {
           <div className="text-2xl font-extrabold text-brand-600 mt-1">{tickets.length}</div>
         </div>
       </div>
+
+      {/* Suspended Accounts (Only Manager Can Remove Suspension) */}
+      {suspendedTeam.length > 0 && (
+        <div className="bg-rose-50 rounded-2xl border border-rose-200 p-5 shadow-card space-y-3">
+          <h2 className="text-sm font-extrabold text-rose-900 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600" />
+            Suspended Team Accounts ({suspendedTeam.length}) — Manager Action Required
+          </h2>
+          <p className="text-[11px] text-rose-700">
+            Accounts automatically suspended after more than 2 late check-ins in the same month. Only a Manager can lift this suspension.
+          </p>
+          <div className="grid sm:grid-cols-2 gap-3">
+            {suspendedTeam.map((emp) => (
+              <div
+                key={emp.id}
+                className="bg-white rounded-xl border border-rose-200 p-3.5 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900">
+                    {emp.full_name} ({emp.employee_code})
+                  </div>
+                  <div className="text-[11px] text-rose-700 mt-0.5">
+                    {emp.suspension_reason || "Exceeded monthly late check-in limit."}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleUnsuspend(emp)}
+                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] shrink-0 inline-flex items-center gap-1"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" /> Remove Suspension
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Pending Late Check-In Approvals (After 9:10 AM) */}
+      {pendingLateReqs.length > 0 && (
+        <div className="bg-white rounded-2xl border border-amber-200 shadow-card overflow-hidden">
+          <div className="px-5 py-4 border-b border-amber-100 bg-amber-50/50">
+            <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+              <Clock className="w-4 h-4 text-amber-600" />
+              Late Check-In Approvals Pending ({pendingLateReqs.length})
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Employees checking in after 9:10 AM require Manager or HR approval before check-in is allowed.
+            </p>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {pendingLateReqs.map((req) => (
+              <div key={req.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-bold text-slate-900">
+                    {req.employee_name} ({req.employee_code}) • {req.date}
+                  </div>
+                  <div className="text-[11px] text-slate-600 mt-0.5">{req.reason}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleLateReqDecision(req.id, "approved")}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold text-[11px]"
+                  >
+                    Approve Late Check-In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLateReqDecision(req.id, "rejected")}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold text-[11px]"
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Transferred / Team Tickets */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-card overflow-hidden">

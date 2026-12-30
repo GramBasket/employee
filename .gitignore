@@ -1,6 +1,32 @@
 node_modules
 dist
+dist-electron
 .env
 .env.local
 .firebase
 .wrangler
+
+# Android build outputs & native binary installers
+android/build
+android/.gradle
+android/app/build
+android/capacitor-cordova-android-plugins
+*.apk
+*.exe
+*.blockmap
+
+# Security: Environment files, keys & certificates (keep .env.example tracked)
+.env
+.env.*
+!.env.example
+!.env.production
+secrets/
+credentials/
+*.pem
+*.key
+*.jks
+*.keystore
+*service-account*.json
+*firebase*adminsdk*.json
+google-services.json
+GoogleService-Info.plist

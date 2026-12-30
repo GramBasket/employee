@@ -2,13 +2,64 @@
   "name": "gbt-employee",
   "private": true,
   "version": "1.0.0",
+  "description": "GramBasket Employee & HR Workspace Desktop App",
+  "author": "GramBasket Private Limited",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5178",
     "build": "vite build",
-    "preview": "vite preview --host 0.0.0.0 --port 4177"
+    "preview": "vite preview --host 0.0.0.0 --port 4177",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:open": "npx cap open android",
+    "electron:dev": "electron .",
+    "electron:build": "npx vite build && npx electron-builder --win"
+  },
+  "build": {
+    "appId": "com.grambasket.employee",
+    "productName": "GramBasket Employee",
+    "copyright": "Copyright © 2026 GramBasket Private Limited",
+    "compression": "normal",
+    "asar": true,
+    "directories": {
+      "output": "dist-electron"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "electron/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "installerIcon": "electron/icon.ico",
+      "uninstallerIcon": "electron/icon.ico",
+      "installerHeaderIcon": "electron/icon.ico",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "GramBasket Employee",
+      "artifactName": "GramBasket-Employee-Setup.exe"
+    }
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/push-notifications": "^9.0.3",
+    "firebase": "^13.5.1",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
     "lucide-react": "^0.468.0",
@@ -21,6 +72,8 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
+    "electron": "45.4.1",
+    "electron-builder": "^26.18.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17"
   }

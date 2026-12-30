@@ -276,7 +276,7 @@ export function BreakPickerModal({
           </div>
           <h3 className="text-xl font-extrabold tracking-tight pt-1">Choose Break Type</h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Your status will stay on break until you click End Break.
+            Minimum 30 mins and maximum 60 mins break allowed per shift (under 30m or over 60m marks Half Day).
             {breakUsedMinutes > 0 ? ` • Used so far: ${breakUsedMinutes}m` : ""}
           </p>
         </div>

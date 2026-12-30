@@ -1,6 +1,5 @@
+import { API_BASE } from "../utils/env";
 import { authHeaderFor, secureRequest } from "../utils/networkCrypto";
-
-const API_BASE = import.meta.env.VITE_API_BASE || "/api/v1";
 
 function extractErrMessage(data, fallback) {
   if (!data || typeof data !== "object") return fallback;
@@ -864,4 +863,237 @@ export async function hrDecideProfileRequest(token, requestId, statusChoice, rev
   );
   if (!ok) throw apiErr(data.detail || "Could not update profile request.", status);
   return data.profile_request;
+}
+
+
+// ==============================================================================
+// PRESENCE, DISCIPLINE, MANAGER CONTROLS, CHAT, GROUPS & CALLS APIs
+// ==============================================================================
+
+export async function updatePresenceStatus(token, presenceStatus, presenceNote = "") {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/presence/`, {
+    method: "POST",
+    token,
+    bodyObj: { presence_status: presenceStatus, presence_note: presenceNote },
+    encryptRequest: true,
+    encryptResponse: true,
+    apiBase: API_BASE,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not update presence status.", status);
+  return data;
+}
+
+export async function fetchDisciplineSummary(token) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/discipline/`, {
+    token,
+    encryptResponse: true,
+    apiBase: API_BASE,
+    dedupe: false,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not load warnings and discipline summary.", status);
+  return data;
+}
+
+export async function managerReviewAttendanceRequest(token, pk, decision, reviewNote = "") {
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/manager/attendance-requests/${pk}/review/`,
+    {
+      method: "POST",
+      token,
+      bodyObj: { status: decision, review_note: reviewNote },
+      encryptRequest: true,
+      encryptResponse: true,
+      apiBase: API_BASE,
+    }
+  );
+  if (!ok) throw apiErr(data.detail || "Could not update late check-in request.", status);
+  return data.request;
+}
+
+export async function managerUnsuspendEmployee(token, pk, note = "") {
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/manager/staff/${pk}/unsuspend/`,
+    {
+      method: "POST",
+      token,
+      bodyObj: { note },
+      encryptRequest: true,
+      encryptResponse: true,
+      apiBase: API_BASE,
+    }
+  );
+  if (!ok) throw apiErr(data.detail || "Could not remove account suspension.", status);
+  return data;
+}
+
+export async function fetchChatDirectory(token, q = "") {
+  const qs = q ? `?q=${encodeURIComponent(q)}` : "";
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/chat/directory/${qs}`, {
+    token,
+    encryptResponse: true,
+    apiBase: API_BASE,
+    dedupe: false,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not load employee directory.", status);
+  return data.directory || [];
+}
+
+export async function fetchChatRooms(token) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/chat/rooms/`, {
+    token,
+    encryptResponse: true,
+    apiBase: API_BASE,
+    dedupe: false,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not load chats.", status);
+  return data.rooms || [];
+}
+
+export async function createOrOpenDmRoom(token, peerId) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/chat/rooms/`, {
+    method: "POST",
+    token,
+    bodyObj: { room_type: "dm", peer_id: peerId },
+    encryptRequest: true,
+    encryptResponse: true,
+    apiBase: API_BASE,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not start direct message.", status);
+  return data.room;
+}
+
+export async function createGroupChat(token, name, memberIds, description = "") {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/chat/rooms/`, {
+    method: "POST",
+    token,
+    bodyObj: { room_type: "group", name, member_ids: memberIds, description },
+    encryptRequest: true,
+    encryptResponse: true,
+    apiBase: API_BASE,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not create group chat.", status);
+  return data.room;
+}
+
+export async function updateGroupChat(token, roomId, payload) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/chat/rooms/${roomId}/`, {
+    method: "PATCH",
+    token,
+    bodyObj: payload,
+    encryptRequest: true,
+    encryptResponse: true,
+    apiBase: API_BASE,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not update group chat.", status);
+  return data.room;
+}
+
+export async function fetchChatMessages(token, roomId) {
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/chat/rooms/${roomId}/messages/`,
+    {
+      token,
+      encryptResponse: true,
+      apiBase: API_BASE,
+      dedupe: false,
+    }
+  );
+  if (!ok) throw apiErr(data.detail || "Could not load messages.", status);
+  return data.messages || [];
+}
+
+export async function sendChatMessage(token, roomId, { body = "", file = null, replyTo = null }) {
+  const isMultipart = Boolean(file);
+  let reqOptions;
+  if (isMultipart) {
+    const fd = new FormData();
+    if (body) fd.append("body", body);
+    if (replyTo) fd.append("reply_to", String(replyTo));
+    fd.append("attachment", file);
+    reqOptions = { method: "POST", token, rawBody: fd, encryptResponse: true, apiBase: API_BASE };
+  } else {
+    reqOptions = {
+      method: "POST",
+      token,
+      bodyObj: { body, ...(replyTo ? { reply_to: replyTo } : {}) },
+      encryptRequest: true,
+      encryptResponse: true,
+      apiBase: API_BASE,
+    };
+  }
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/chat/rooms/${roomId}/messages/`,
+    reqOptions
+  );
+  if (!ok) throw apiErr(extractErrMessage(data, "Could not send message."), status);
+  return data.message;
+}
+
+export async function markChatRoomRead(token, roomId) {
+  await secureRequest(`${API_BASE}/employees/chat/rooms/${roomId}/read/`, {
+    method: "POST",
+    token,
+    bodyObj: {},
+    encryptRequest: true,
+    encryptResponse: false,
+    apiBase: API_BASE,
+  }).catch(() => {});
+}
+
+export async function fetchChatAttachmentBlob(token, messageId, inline = true) {
+  const res = await fetch(
+    `${API_BASE}/employees/chat/messages/${messageId}/download/?inline=${inline ? 1 : 0}`,
+    {
+      headers: { ...authHeaderFor(token) },
+    }
+  );
+  if (!res.ok) {
+    throw apiErr("Could not download chat attachment.", res.status);
+  }
+  const blob = await res.blob();
+  return {
+    blob,
+    url: URL.createObjectURL(blob),
+    contentType: res.headers.get("Content-Type") || blob.type || "application/octet-stream",
+  };
+}
+
+export async function fetchActiveCalls(token) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/calls/`, {
+    token,
+    encryptResponse: true,
+    apiBase: API_BASE,
+    dedupe: false,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not load active calls.", status);
+  return data.calls || [];
+}
+
+export async function startCallSession(token, payload) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/calls/start/`, {
+    method: "POST",
+    token,
+    bodyObj: payload,
+    encryptRequest: true,
+    encryptResponse: true,
+    apiBase: API_BASE,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not start call.", status);
+  return data.call;
+}
+
+export async function actOnCallSession(token, callId, action, extra = {}) {
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/calls/${encodeURIComponent(callId)}/action/`,
+    {
+      method: "POST",
+      token,
+      bodyObj: { action, ...extra },
+      encryptRequest: true,
+      encryptResponse: true,
+      apiBase: API_BASE,
+    }
+  );
+  if (!ok) throw apiErr(data.detail || "Could not update call.", status);
+  return data.call;
 }

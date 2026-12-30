@@ -1,9 +1,11 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-const apiTarget = process.env.VITE_API_PROXY_TARGET || "http://127.0.0.1:8000";
+const apiTarget = process.env.VITE_API_PROXY_TARGET || "http://127.0.0.1:8001";
+const isElectron = process.env.VITE_ELECTRON_BUILD === "1";
 
 export default defineConfig({
+  base: isElectron ? "./" : "/",
   plugins: [react()],
   server: {
     host: "0.0.0.0",
@@ -12,6 +14,7 @@ export default defineConfig({
     proxy: {
       "/api": { target: apiTarget, changeOrigin: true },
       "/media": { target: apiTarget, changeOrigin: true },
+      "/ws": { target: apiTarget, ws: true, changeOrigin: true },
     },
   },
   preview: {
@@ -20,6 +23,7 @@ export default defineConfig({
     proxy: {
       "/api": { target: apiTarget, changeOrigin: true },
       "/media": { target: apiTarget, changeOrigin: true },
+      "/ws": { target: apiTarget, ws: true, changeOrigin: true },
     },
   },
   build: {

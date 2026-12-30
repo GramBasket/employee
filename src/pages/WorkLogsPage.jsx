@@ -165,7 +165,7 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
     title: "",
     category: "operations",
     priority: "medium",
-    due_date: "",
+    due_at: "",
     estimated_hours: "4.0",
     description: "",
     deliverable_expectations: "",
@@ -693,7 +693,8 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
         title: assignForm.title.trim(),
         category: assignForm.category,
         priority: assignForm.priority,
-        due_date: assignForm.due_date || null,
+        due_at: assignForm.due_at || null,
+        due_date: assignForm.due_at ? assignForm.due_at.slice(0, 10) : null,
         estimated_hours: assignForm.estimated_hours || null,
         description: assignForm.description.trim(),
         deliverable_expectations: assignForm.deliverable_expectations.trim(),
@@ -704,7 +705,7 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
         title: "",
         category: "operations",
         priority: "medium",
-        due_date: "",
+        due_at: "",
         estimated_hours: "4.0",
         description: "",
         deliverable_expectations: "",
@@ -1156,9 +1157,12 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
               <div className="divide-y divide-slate-100">
                 {filteredMyAssignments.map((task) => {
                   const isOverdue =
-                    task.due_date &&
                     task.status !== "verified" &&
-                    task.due_date < new Date().toISOString().slice(0, 10);
+                    task.status !== "submitted" &&
+                    (Boolean(task.is_overdue) ||
+                      (task.due_at
+                        ? new Date(task.due_at) < new Date()
+                        : task.due_date && task.due_date < new Date().toISOString().slice(0, 10)));
                   return (
                     <div
                       key={task.id}
@@ -1231,9 +1235,13 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
                             </strong>{" "}
                             ({task.assigned_by_role || "Supervisor"})
                           </span>
-                          {task.due_date && (
+                          {(task.deadline_display || task.due_at || task.due_date) && (
                             <span className="inline-flex items-center gap-1">
-                              <Calendar className="w-3 h-3" /> Due: <strong>{task.due_date}</strong>
+                              <Calendar className="w-3 h-3" /> Due:{" "}
+                              <strong>
+                                {task.deadline_display ||
+                                  (task.due_at ? new Date(task.due_at).toLocaleString("en-IN") : task.due_date)}
+                              </strong>
                             </span>
                           )}
                           {task.estimated_hours && (
@@ -2211,7 +2219,9 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
                               {a.priority_label}
                             </span>
                             <div className="text-[11px] text-slate-500 mt-1">
-                              {a.due_date ? `Due ${a.due_date}` : "No due date"}
+                              {a.deadline_display || a.due_date
+                                ? `Due ${a.deadline_display || a.due_date}`
+                                : "No deadline"}
                             </div>
                           </td>
                           <td className="py-3.5 px-4">
@@ -2349,7 +2359,7 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
                   />
                 </div>
 
-                <div className="grid sm:grid-cols-4 gap-3">
+                <div className="grid sm:grid-cols-5 gap-3">
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">Category</label>
                     <select
@@ -2378,12 +2388,12 @@ export default function WorkLogsPage({ token, profile, onWorkspaceSync }) {
                       ))}
                     </select>
                   </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">Due Date</label>
+                  <div className="sm:col-span-2">
+                    <label className="block font-bold text-slate-700 mb-1">Deadline (Date &amp; Exact Time)</label>
                     <input
-                      type="date"
-                      value={assignForm.due_date}
-                      onChange={(e) => setAssignForm({ ...assignForm, due_date: e.target.value })}
+                      type="datetime-local"
+                      value={assignForm.due_at}
+                      onChange={(e) => setAssignForm({ ...assignForm, due_at: e.target.value })}
                       className="w-full px-3 py-2 rounded-xl border border-slate-300"
                     />
                   </div>

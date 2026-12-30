@@ -34,6 +34,7 @@ import {
   LogOut,
   Mail,
   Menu,
+  MessageSquare,
   Monitor,
   PanelLeftClose,
   PanelLeftOpen,
@@ -44,6 +45,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  Video,
   X,
 } from "lucide-react";
 import {
@@ -52,13 +54,28 @@ import {
   fetchAttendanceMonth,
   fetchEmployeeWorkspace,
   punchAttendance,
+  startCallSession,
   submitAttendanceRequest,
   updateMyProfile,
+  updatePresenceStatus,
 } from "./services/api";
 import { downloadOfficialPayslipPdf } from "./utils/pdfGenerators";
+import { checkAppUpdate, getAppDownloadUrl } from "./utils/appVersion";
+import { clearAllEmployeeCache, getCached, setCached } from "./utils/deviceCache";
+import { isElectronApp, isNativeAndroidApp } from "./utils/platform";
+import {
+  initEmployeePushNotifications,
+  showBrowserOrDesktopNotification,
+  unregisterEmployeePushToken,
+} from "./utils/pushNotifications";
+import { playEmployeeNotificationChime } from "./utils/sound";
+import { createEmployeeSocket } from "./utils/wsClient";
 import LoginPage from "./pages/LoginPage";
 import ThemeToggle from "./components/ThemeToggle";
+import AndroidBottomNav from "./components/AndroidBottomNav";
+import AppUpdateBanner from "./components/AppUpdateBanner";
 import { AttendanceConfirmModal, BreakPickerModal } from "./components/AttendanceModals";
+import CallOverlay from "./components/CallOverlay";
 import EmployeeDetailModal, {
   formatTimeShort,
   getLiveStatusBadgeStyle,
@@ -72,6 +89,8 @@ import ManagerPanelPage from "./pages/ManagerPanelPage";
 import TicketsPage from "./pages/TicketsPage";
 import InboxPage from "./pages/InboxPage";
 import WorkLogsPage from "./pages/WorkLogsPage";
+import ChatPage, { PRESENCE_META, PresenceDot } from "./pages/ChatPage";
+import MeetPage from "./pages/MeetPage";
 
 const TOKEN_KEY = "gbt_employee_token";
 const PROFILE_HINT_KEY = "gbt_employee_profile_hint";
@@ -83,6 +102,8 @@ const TAB_TO_PATH = {
   attendance: "/attendance",
   tickets: "/tickets",
   inbox: "/inbox",
+  chat: "/chat",
+  meet: "/meet",
   work_logs: "/work-logs",
   leaves: "/leaves",
   payouts: "/payouts",
@@ -117,6 +138,37 @@ function getGreetingBannerText() {
   return "Good evening — hope you are wrapping up your day well.";
 }
 
+class CallErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { err: "" };
+  }
+  static getDerivedStateFromError(err) {
+    return { err: err?.message || "Call UI encountered an error." };
+  }
+  render() {
+    if (this.state.err) {
+      return (
+        <div className="fixed bottom-5 right-5 z-[70] max-w-sm rounded-2xl bg-rose-700 text-white p-4 shadow-2xl text-xs space-y-2">
+          <div className="font-extrabold">Call Session Interrupted</div>
+          <p className="text-rose-100">{this.state.err}</p>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ err: "" });
+              this.props.onReset?.();
+            }}
+            className="px-3 py-1.5 rounded-lg bg-white text-rose-700 font-bold"
+          >
+            Dismiss
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function formatClockTime(iso, fallback = "--:--") {
   if (!iso) return fallback;
   try {
@@ -138,6 +190,7 @@ export default function App() {
       ? location.pathname.replace(/\/+$/, "")
       : location.pathname;
   const verifyMatch = matchPath("/verify/:code", normalizedPath);
+  const meetMatch = matchPath("/meet/:code", normalizedPath);
 
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || "");
   const [profileHint, setProfileHint] = useState(() => {
@@ -153,8 +206,8 @@ export default function App() {
   const [onboardingRequired, setOnboardingRequired] = useState(() =>
     Boolean(profileHint?.onboarding_required)
   );
-  const [workspace, setWorkspace] = useState(null);
-  const [loading, setLoading] = useState(Boolean(token));
+  const [workspace, setWorkspace] = useState(() => getCached("workspace_snapshot", 5 * 60 * 1000));
+  const [loading, setLoading] = useState(() => Boolean(token) && !getCached("workspace_snapshot", 5 * 60 * 1000));
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
@@ -177,11 +230,13 @@ export default function App() {
 
   // Attendance controls & calendar (Desktop PC check-in/out enforcement)
   const [isMobileDevice, setIsMobileDevice] = useState(
-    () => detectClientDeviceType().device_type === "mobile"
+    () => isNativeAndroidApp() || detectClientDeviceType().device_type === "mobile"
   );
   useEffect(() => {
     const onResize = () =>
-      setIsMobileDevice(detectClientDeviceType().device_type === "mobile");
+      setIsMobileDevice(
+        isNativeAndroidApp() || detectClientDeviceType().device_type === "mobile"
+      );
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -231,12 +286,35 @@ export default function App() {
   const [execDetailEmpId, setExecDetailEmpId] = useState(null);
   const [execRosterFilter, setExecRosterFilter] = useState("all");
 
+  // Teams-style Presence, Live WebSocket, Firebase Push & Calls
+  const [presenceMenuOpen, setPresenceMenuOpen] = useState(false);
+  const [presenceNoteInput, setPresenceNoteInput] = useState("");
+  const [savingPresence, setSavingPresence] = useState(false);
+  const [wsClient, setWsClient] = useState(null);
+  const [lastWsEvent, setLastWsEvent] = useState(null);
+  const [liveToast, setLiveToast] = useState(null);
+  const [activeCall, setActiveCall] = useState(null);
+  const [incomingCall, setIncomingCall] = useState(null);
+  const [lateApprovalBusy, setLateApprovalBusy] = useState(false);
+  const [appUpdateInfo, setAppUpdateInfo] = useState(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+  const isAndroidNative = isNativeAndroidApp();
+
+  useEffect(() => {
+    checkAppUpdate().then((info) => {
+      if (info && (info.force_update || info.optional_update)) {
+        setAppUpdateInfo(info);
+      }
+    });
+  }, []);
+
   const loadWorkspace = async (tk = token) => {
     if (!tk) return;
-    setLoading(true);
+    if (!workspace) setLoading(true);
     try {
       const data = await fetchEmployeeWorkspace(tk);
       setWorkspace(data);
+      setCached("workspace_snapshot", data);
       setMonthCal(data.attendance_calendar || null);
       const isHigh = Boolean(
         data.is_high_level ||
@@ -289,6 +367,59 @@ export default function App() {
   }, [token, Boolean(verifyMatch)]);
 
   useEffect(() => {
+    if (!token || verifyMatch) return undefined;
+    let cleanupPush = () => {};
+    initEmployeePushNotifications(token, (alertItem) => {
+      setLiveToast(alertItem);
+      setTimeout(() => setLiveToast(null), 5500);
+      loadWorkspace(token);
+    }).then((fn) => {
+      if (typeof fn === "function") cleanupPush = fn;
+    });
+
+    const sock = createEmployeeSocket(token, (evt) => {
+      setLastWsEvent(evt);
+      if (evt.event === "notification.created" && evt.notification) {
+        const myPresence = workspace?.profile?.presence_status;
+        if (myPresence !== "dnd") {
+          playEmployeeNotificationChime();
+          showBrowserOrDesktopNotification(
+            evt.notification.title,
+            evt.notification.message,
+            evt.notification.link_path
+          );
+        }
+        setLiveToast({
+          title: evt.notification.title,
+          body: evt.notification.message,
+          link: evt.notification.link_path || "/inbox",
+        });
+        setTimeout(() => setLiveToast(null), 6000);
+        setWorkspace((prev) =>
+          prev
+            ? {
+                ...prev,
+                unread_notifications_count: (prev.unread_notifications_count || 0) + 1,
+                notifications: [evt.notification, ...(prev.notifications || [])],
+              }
+            : prev
+        );
+      } else if (evt.event === "call.incoming" && evt.call) {
+        setIncomingCall(evt.call);
+      } else if (evt.event === "call.end" || evt.event === "call.decline") {
+        setIncomingCall((prev) => (prev?.call_id === evt.call?.call_id ? null : prev));
+      }
+    });
+    setWsClient(sock);
+
+    return () => {
+      cleanupPush?.();
+      sock.close();
+      setWsClient(null);
+    };
+  }, [token, Boolean(verifyMatch)]);
+
+  useEffect(() => {
     const onUnauth = () => {
       setToken("");
       setWorkspace(null);
@@ -325,6 +456,8 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    unregisterEmployeePushToken(token);
+    clearAllEmployeeCache();
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(PROFILE_HINT_KEY);
     setToken("");
@@ -342,9 +475,11 @@ export default function App() {
 
   if (!token) {
     if (normalizedPath !== "/login") {
-      const fromPath = !AUTH_GATE_PATHS.has(normalizedPath)
-        ? `${normalizedPath}${location.search}`
-        : undefined;
+      const fromPath =
+        !AUTH_GATE_PATHS.has(normalizedPath) &&
+        (Object.prototype.hasOwnProperty.call(PATH_TO_TAB, normalizedPath) || Boolean(meetMatch))
+          ? `${normalizedPath}${location.search}`
+          : undefined;
       return (
         <Navigate
           to="/login"
@@ -354,19 +489,33 @@ export default function App() {
       );
     }
     return (
-      <LoginPage
-        onSuccess={(res) => {
+      <>
+        {appUpdateInfo && (!updateDismissed || appUpdateInfo.force_update) && (
+          <AppUpdateBanner
+            updateInfo={appUpdateInfo}
+            onDismiss={() => setUpdateDismissed(true)}
+          />
+        )}
+        <LoginPage
+          onSuccess={(res) => {
           localStorage.setItem(TOKEN_KEY, res.token);
           if (res.profile) {
             localStorage.setItem(PROFILE_HINT_KEY, JSON.stringify(res.profile));
             setProfileHint(res.profile);
           }
-          const nextMustChange = Boolean(
-            res.must_change_password ?? res.profile?.must_change_password
+          const isHigh = Boolean(
+            res.is_high_level ||
+              res.profile?.is_high_level ||
+              res.profile?.is_superuser ||
+              res.effective_role === "admin" ||
+              res.effective_role === "executive"
           );
-          const nextOnboarding = Boolean(
-            res.onboarding_required ?? res.profile?.onboarding_required
-          );
+          const nextMustChange = isHigh
+            ? false
+            : Boolean(res.must_change_password ?? res.profile?.must_change_password);
+          const nextOnboarding = isHigh
+            ? false
+            : Boolean(res.onboarding_required ?? res.profile?.onboarding_required);
           setMustChangePassword(nextMustChange);
           setOnboardingRequired(nextOnboarding);
           const rawFrom = location.state?.from;
@@ -374,10 +523,16 @@ export default function App() {
             typeof rawFrom === "string"
               ? rawFrom.split("?")[0].replace(/\/+$/, "") || "/"
               : "";
+          const highLevelBlockedPaths = new Set(["/attendance", "/leaves", "/payouts"]);
+          const isKnownTabPath =
+            Object.prototype.hasOwnProperty.call(PATH_TO_TAB, baseFrom) ||
+            Boolean(matchPath("/meet/:code", baseFrom));
           const safeFrom =
             typeof rawFrom === "string" &&
             rawFrom.startsWith("/") &&
-            !AUTH_GATE_PATHS.has(baseFrom)
+            !AUTH_GATE_PATHS.has(baseFrom) &&
+            isKnownTabPath &&
+            !(isHigh && highLevelBlockedPaths.has(baseFrom))
               ? rawFrom
               : "/dashboard";
           const target = nextMustChange
@@ -389,6 +544,7 @@ export default function App() {
           navigate(target, { replace: true });
         }}
       />
+      </>
     );
   }
 
@@ -650,6 +806,8 @@ export default function App() {
             { id: "hr_payouts", label: "Payroll & Payouts", icon: IndianRupee },
             { id: "manager_team", label: "Department & Teams", icon: Users },
             { id: "work_logs", label: "Work Assignments & Logs", icon: ClipboardList },
+            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
+            { id: "meet", label: "Video Meet & Calls", icon: Video },
             { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Inbox },
           ],
         },
@@ -688,6 +846,8 @@ export default function App() {
           items: [
             { id: "attendance", label: "My Attendance", icon: Clock },
             { id: "tickets", label: "My Tickets", icon: LifeBuoy },
+            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
+            { id: "meet", label: "Video Meet & Calls", icon: Video },
             { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Inbox },
             {
               id: "work_logs",
@@ -718,6 +878,8 @@ export default function App() {
           items: [
             { id: "attendance", label: "Attendance & Calendar", icon: Clock },
             { id: "tickets", label: "Ticket Request", icon: LifeBuoy },
+            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
+            { id: "meet", label: "Video Meet & Calls", icon: Video },
             { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Inbox },
             {
               id: "work_logs",
@@ -741,6 +903,8 @@ export default function App() {
             { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
             { id: "attendance", label: "Attendance & Calendar", icon: Clock },
             { id: "tickets", label: "Ticket Request", icon: LifeBuoy },
+            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
+            { id: "meet", label: "Video Meet & Calls", icon: Video },
             { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Inbox },
             {
               id: "work_logs",
@@ -759,7 +923,7 @@ export default function App() {
       ];
 
   const allNavItems = navGroups.flatMap((g) => g.items);
-  const requestedTab = PATH_TO_TAB[normalizedPath];
+  const requestedTab = meetMatch ? "meet" : PATH_TO_TAB[normalizedPath];
   const isAllowedTab = Boolean(
     requestedTab && allNavItems.some((item) => item.id === requestedTab)
   );
@@ -780,7 +944,7 @@ export default function App() {
   };
 
   return (
-    <div className="h-screen w-full flex overflow-hidden bg-gradient-to-br from-indigo-100/70 via-slate-50/75 to-teal-100/70 dark:from-slate-950 dark:via-indigo-950/90 dark:to-slate-900 text-slate-900 dark:text-slate-100 transition-colors">
+    <div className="h-[100dvh] w-full flex overflow-hidden bg-gradient-to-br from-indigo-100/70 via-slate-50/75 to-teal-100/70 dark:from-slate-950 dark:via-indigo-950/90 dark:to-slate-900 text-slate-900 dark:text-slate-100 transition-colors">
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 z-30 bg-slate-900/40 backdrop-blur-[2px] lg:hidden"
@@ -923,28 +1087,113 @@ export default function App() {
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden">
         {/* Pinned Top Header */}
-        <header className="h-16 shrink-0 bg-white/55 dark:bg-slate-950/55 backdrop-blur-2xl border-b border-white/75 dark:border-white/10 px-4 sm:px-6 flex items-center justify-between gap-3 z-20 transition-colors">
-          <div className="flex items-center gap-3">
+        <header className="h-14 sm:h-16 shrink-0 bg-white/55 dark:bg-slate-950/55 backdrop-blur-2xl border-b border-white/75 dark:border-white/10 px-3 sm:px-6 flex items-center justify-between gap-2 z-20 transition-colors">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+              className="lg:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div>
-              <h1 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2 truncate">
                 {allNavItems.find((n) => n.id === resolvedTab)?.label || "Workspace"}
               </h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block truncate">
                 {profile?.designation} • {profile?.department} • {profile?.work_mode_label || "On-Site"}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 relative">
+            {/* Teams-Style Presence Status Bar */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setPresenceNoteInput(profile?.presence_note || "");
+                  setPresenceMenuOpen((v) => !v);
+                }}
+                className="px-2.5 py-1.5 rounded-xl glass-option border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800"
+                title="Set Teams Presence Status"
+              >
+                <PresenceDot status={profile?.presence_status || "available"} />
+                <span className="hidden md:inline">
+                  {PRESENCE_META[profile?.presence_status || "available"]?.label || "Available"}
+                </span>
+              </button>
+
+              {presenceMenuOpen && (
+                <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-3 space-y-2 z-50 text-xs">
+                  <div className="text-[10px] font-extrabold uppercase text-slate-400 px-1">
+                    Set Status (Microsoft Teams Style)
+                  </div>
+                  <div className="space-y-1">
+                    {Object.entries(PRESENCE_META).map(([key, meta]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        disabled={savingPresence}
+                        onClick={async () => {
+                          setSavingPresence(true);
+                          try {
+                            const res = await updatePresenceStatus(token, key, presenceNoteInput);
+                            setWorkspace((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    profile: {
+                                      ...prev.profile,
+                                      presence_status: res.presence_status,
+                                      presence_note: res.presence_note,
+                                    },
+                                  }
+                                : prev
+                            );
+                            setPresenceMenuOpen(false);
+                          } finally {
+                            setSavingPresence(false);
+                          }
+                        }}
+                        className={`w-full text-left px-2.5 py-2 rounded-xl flex items-center gap-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 ${
+                          (profile?.presence_status || "available") === key
+                            ? "bg-indigo-50 dark:bg-indigo-950/60 font-extrabold text-brand-700 dark:text-indigo-300"
+                            : "font-semibold"
+                        }`}
+                      >
+                        <PresenceDot status={key} />
+                        <span>{meta.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    value={presenceNoteInput}
+                    onChange={(e) => setPresenceNoteInput(e.target.value)}
+                    placeholder="Status note (e.g. In meeting)"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent text-[11px]"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Notification Bell Shortcut */}
+            <button
+              type="button"
+              onClick={() => navigateToTab("inbox")}
+              className="relative p-2 rounded-xl glass-option border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+              title="Notifications & Mails"
+            >
+              <Bell className="w-4 h-4 text-slate-700 dark:text-slate-200" />
+              {unreadBadge > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-extrabold flex items-center justify-center">
+                  {unreadBadge}
+                </span>
+              )}
+            </button>
+
             <ThemeToggle />
-            <span className="px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold uppercase">
+            <span className="hidden sm:inline-block px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold uppercase">
               {effectiveRole}
             </span>
             <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-mono font-bold inline-flex items-center gap-1">
@@ -954,9 +1203,67 @@ export default function App() {
         </header>
 
         {/* Scrollable Workspace Area */}
-        <main className="flex-1 min-h-0 overflow-y-auto">
+        <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pb-20 lg:pb-0">
           <div className="min-h-full flex flex-col justify-between">
             <div className="w-full p-3 sm:p-5 space-y-5">
+            {appUpdateInfo && (!updateDismissed || appUpdateInfo.force_update) && (
+              <AppUpdateBanner
+                updateInfo={appUpdateInfo}
+                onDismiss={() => setUpdateDismissed(true)}
+              />
+            )}
+            {profile?.is_suspended && (
+              <div className="rounded-2xl bg-rose-600 text-white p-4 shadow-lg flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="w-6 h-6 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-extrabold text-sm">
+                      Account Suspended — Only Your Manager Can Remove Suspension
+                    </div>
+                    <div className="text-xs text-rose-100 mt-0.5">
+                      {profile?.suspension_reason ||
+                        "Exceeded 2 late check-ins in this month. Contact your Reporting Manager to lift this suspension."}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigateToTab("chat")}
+                  className="px-3.5 py-2 rounded-xl bg-white text-rose-700 font-extrabold text-xs shrink-0"
+                >
+                  Message Manager
+                </button>
+              </div>
+            )}
+
+            {liveToast && (
+              <div
+                onClick={() => {
+                  if (liveToast.link) navigate(liveToast.link);
+                  setLiveToast(null);
+                }}
+                className="cursor-pointer rounded-2xl bg-slate-900 text-white border border-indigo-400/50 px-4 py-3 shadow-xl flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Bell className="w-4 h-4 text-amber-400 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-xs truncate">{liveToast.title}</div>
+                    <div className="text-[11px] text-slate-300 truncate">{liveToast.body}</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLiveToast(null);
+                  }}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             {resolvedTab === "dashboard" && isHighLevel && (
               <div className="space-y-6 animate-slideUpFade">
                 {/* Executive / Super Admin Welcome Banner */}
@@ -1362,10 +1669,15 @@ export default function App() {
                           <strong>
                             {todayAtt?.check_out_at
                               ? formatClockTime(todayAtt.check_out_at)
-                              : formatClockTime(shiftWindow?.end_at, "05:00 PM")}
+                              : formatClockTime(shiftWindow?.end_at, "06:00 PM")}
                           </strong>
                         </span>
                       </span>
+                      {todayAtt?.is_late_checkin && (
+                        <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-500/30 border border-rose-300/60 font-extrabold text-rose-100">
+                          <AlertTriangle className="w-3.5 h-3.5" /> Late Login
+                        </span>
+                      )}
                       {(todayAtt?.is_on_break || (todayAtt?.total_break_minutes || 0) > 0) && (
                         <span
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl backdrop-blur-md border font-semibold ${
@@ -1400,20 +1712,52 @@ export default function App() {
                       </div>
                     ) : (
                       <>
-                        {!todayAtt?.check_in_at && !shiftWindow?.shift_ended && (
+                        {!todayAtt?.check_in_at && !shiftWindow?.shift_ended && shiftWindow?.requires_late_approval && (
                           <button
                             type="button"
-                            disabled={punching || shiftWindow?.before_open}
+                            disabled={lateApprovalBusy || profile?.is_suspended}
+                            onClick={async () => {
+                              const reason = window.prompt(
+                                "After 9:10 AM requires HR/Manager approval. Enter reason for late check-in:"
+                              );
+                              if (!reason || reason.trim().length < 3) return;
+                              setLateApprovalBusy(true);
+                              try {
+                                await submitAttendanceRequest(token, {
+                                  date: shiftWindow.shift_date,
+                                  request_type: "late_checkin",
+                                  requested_status: "present",
+                                  reason: reason.trim(),
+                                });
+                                alert("Late check-in approval request sent to your Manager & HR.");
+                                loadWorkspace(token);
+                              } catch (e) {
+                                alert(e.message || "Could not submit late check-in request.");
+                              } finally {
+                                setLateApprovalBusy(false);
+                              }
+                            }}
+                            className="px-4 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm shadow-lg transition disabled:opacity-50"
+                          >
+                            {lateApprovalBusy ? "Requesting..." : "⏳ Request Late Check-In Approval"}
+                          </button>
+                        )}
+                        {!todayAtt?.check_in_at && !shiftWindow?.shift_ended && !shiftWindow?.requires_late_approval && (
+                          <button
+                            type="button"
+                            disabled={punching || shiftWindow?.before_open || profile?.is_suspended}
                             onClick={() => setConfirmModal("check_in")}
                             title={
                               shiftWindow?.before_open && shiftWindow?.early_open_at
-                                ? `Check-in opens at ${formatClockTime(shiftWindow.early_open_at)}`
-                                : "Check in within your scheduled shift"
+                                ? `Check-in not allowed before ${formatClockTime(shiftWindow.early_open_at)}`
+                                : "Check in between 9:00 AM and 9:10 AM"
                             }
                             className="px-5 py-3 rounded-2xl bg-white text-brand-700 font-extrabold text-sm shadow-lg hover:bg-indigo-50 transition transform active:scale-95 disabled:opacity-50"
                           >
                             {punching
                               ? "Checking In..."
+                              : profile?.is_suspended
+                              ? "Account Suspended"
                               : shiftWindow?.before_open
                               ? `Opens ${formatClockTime(shiftWindow?.early_open_at)}`
                               : "🚀 Check In"}
@@ -1800,6 +2144,53 @@ export default function App() {
                         </div>
                       </div>
                     )}
+
+                    {/* Discipline Policy, Weekly Warnings & Monthly Late Check-In Tracker */}
+                    <div className="glass-surface rounded-2xl p-4 sm:p-5 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                          Shift Rules &amp; Discipline Tracker
+                        </h4>
+                        <span className="text-[10px] font-bold text-slate-500">
+                          9:00 AM – 6:00 PM • Break 30–60m
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-2.5">
+                          <div className="text-[10px] font-bold uppercase text-amber-700">Weekly Warnings</div>
+                          <div className="text-base font-extrabold text-amber-900 mt-0.5">
+                            {workspace?.discipline_summary?.weekly_warning_count ?? 0} / 3
+                          </div>
+                          <div className="text-[9px] text-amber-700">3 = -1 Casual Leave</div>
+                        </div>
+                        <div className="rounded-xl border border-indigo-200 bg-indigo-50/80 p-2.5">
+                          <div className="text-[10px] font-bold uppercase text-indigo-700">Week Half-Days</div>
+                          <div className="text-base font-extrabold text-indigo-900 mt-0.5">
+                            {workspace?.discipline_summary?.weekly_half_day_count ?? 0} / 2
+                          </div>
+                          <div className="text-[9px] text-indigo-700">&gt;2 = -1 Casual Leave</div>
+                        </div>
+                        <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-2.5">
+                          <div className="text-[10px] font-bold uppercase text-rose-700">Month Late In</div>
+                          <div className="text-base font-extrabold text-rose-900 mt-0.5">
+                            {workspace?.discipline_summary?.monthly_late_checkin_count ?? 0} / 2
+                          </div>
+                          <div className="text-[9px] text-rose-700">&gt;2 = Account Suspend</div>
+                        </div>
+                      </div>
+                      {(workspace?.warnings || []).length > 0 && (
+                        <div className="space-y-1.5 pt-1 max-h-40 overflow-y-auto">
+                          {(workspace.warnings || []).slice(0, 5).map((w) => (
+                            <div
+                              key={w.id}
+                              className="px-3 py-2 rounded-xl bg-rose-50/80 border border-rose-200 text-rose-800 text-[11px]"
+                            >
+                              <span className="font-bold">{w.date}:</span> {w.message}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2303,6 +2694,41 @@ export default function App() {
               />
             )}
 
+            {resolvedTab === "chat" && (
+              <ChatPage
+                token={token}
+                profile={profile}
+                lastWsEvent={lastWsEvent}
+                wsClient={wsClient}
+                onStartCall={async (payload) => {
+                  try {
+                    const call = await startCallSession(token, payload);
+                    setActiveCall(call);
+                  } catch (e) {
+                    alert(e.message || "Could not start call.");
+                  }
+                }}
+              />
+            )}
+
+            {resolvedTab === "meet" && (
+              <MeetPage
+                token={token}
+                profile={profile}
+                initialJoinCode={meetMatch?.params?.code || ""}
+                onStartCall={async (payload) => {
+                  try {
+                    const { _prewarmedStream, ...apiPayload } = payload;
+                    const call = await startCallSession(token, apiPayload);
+                    setActiveCall({ ...call, ...payload, _prewarmedStream });
+                  } catch (e) {
+                    alert(e.message || "Could not start meeting.");
+                  }
+                }}
+                onJoinCall={(call) => setActiveCall(call)}
+              />
+            )}
+
             {resolvedTab === "manager_team" && (
               <ManagerPanelPage
                 token={token}
@@ -2423,20 +2849,48 @@ export default function App() {
             )}
           </div>
 
-            <footer className="mt-6 mx-4 sm:mx-6 mb-4 glass-surface rounded-2xl px-4 sm:px-6 py-3.5 text-[11px] text-slate-500 dark:text-slate-400 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-              <div className="flex items-center gap-2">
-                <span>© 2026 GramBasket Private Limited • CIN: U47912AP2025PTC120233 • Palnadu, AP</span>
-              </div>
-              <div>
-                Official HR Support:{" "}
-                <a href="mailto:hr@grambasket.in" className="font-bold text-brand-600 dark:text-indigo-400 hover:underline">
-                  hr@grambasket.in
-                </a>{" "}
-                • Made in Palnadu
-              </div>
-            </footer>
+            {!isAndroidNative && !isElectronApp() && (
+              <footer className="mt-6 mx-3 sm:mx-6 mb-4 glass-surface rounded-2xl px-4 sm:px-6 py-3.5 text-[11px] text-slate-500 dark:text-slate-400 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span>© 2026 GramBasket Private Limited • CIN: U47912AP2025PTC120233 • Palnadu, AP</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <a
+                    href={getAppDownloadUrl("android")}
+                    download="GramBasket-Employee.apk"
+                    className="font-bold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
+                  >
+                    📱 Android App (.apk)
+                  </a>
+                  <span>•</span>
+                  <a
+                    href={getAppDownloadUrl("windows")}
+                    download="GramBasket-Employee-Setup.exe"
+                    className="font-bold text-brand-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1"
+                  >
+                    💻 Windows Installer (.exe)
+                  </a>
+                  <span>•</span>
+                  <span>
+                    HR:{" "}
+                    <a href="mailto:hr@grambasket.in" className="font-bold text-brand-600 dark:text-indigo-400 hover:underline">
+                      hr@grambasket.in
+                    </a>
+                  </span>
+                </div>
+              </footer>
+            )}
           </div>
         </main>
+        <div className="lg:hidden">
+          <AndroidBottomNav
+            activeTab={resolvedTab}
+            onNavigate={(tab) => navigateToTab(tab)}
+            onOpenMenu={() => setMobileMenuOpen(true)}
+            unreadBadge={unreadBadge}
+            pendingWorkCount={workspace?.stats?.assigned_works_pending || 0}
+          />
+        </div>
       </div>
 
       {/* Check-In / Re-Check-In / Check-Out Confirmation Modal with Meaningful SVGs */}
@@ -2564,6 +3018,24 @@ export default function App() {
           }}
         />
       )}
+
+      {/* Global Incoming / Active Audio & Video Call + Screen Share Overlay */}
+      <CallErrorBoundary onReset={() => { setActiveCall(null); setIncomingCall(null); }}>
+        <CallOverlay
+          token={token}
+          profile={profile}
+          activeCall={activeCall}
+          incomingCall={incomingCall}
+          wsClient={wsClient}
+          lastWsEvent={lastWsEvent}
+          onClearIncoming={() => setIncomingCall(null)}
+          onAcceptIncoming={(call) => {
+            setIncomingCall(null);
+            setActiveCall(call);
+          }}
+          onCallEnded={() => setActiveCall(null)}
+        />
+      </CallErrorBoundary>
     </div>
   );
 }
