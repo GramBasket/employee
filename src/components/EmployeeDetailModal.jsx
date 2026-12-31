@@ -1750,10 +1750,10 @@ export default function EmployeeDetailModal({
                   <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                        <AlertTriangle className="w-4 h-4 text-rose-600" /> Warnings Sent ({(data?.warnings || []).length})
+                        <AlertTriangle className="w-4 h-4 text-rose-600" /> Warnings Sent ({(detail?.warnings || []).length})
                       </div>
                       <div className="flex flex-wrap gap-1.5">
-                        {(data?.warning_type_summary || []).map((s) => (
+                        {(detail?.warning_type_summary || []).map((s) => (
                           <span
                             key={s.warning_type}
                             className="px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-bold"
@@ -1763,11 +1763,11 @@ export default function EmployeeDetailModal({
                         ))}
                       </div>
                     </div>
-                    {(data?.warnings || []).length === 0 ? (
+                    {(detail?.warnings || []).length === 0 ? (
                       <div className="text-slate-400">No discipline warnings on record for this employee.</div>
                     ) : (
                       <div className="space-y-2 max-h-52 overflow-y-auto">
-                        {(data.warnings || []).map((w) => (
+                        {(detail?.warnings || []).map((w) => (
                           <div
                             key={w.id}
                             className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/50 flex items-center justify-between gap-2"
