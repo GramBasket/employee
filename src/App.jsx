@@ -70,6 +70,7 @@ import { isElectronApp, isNativeAndroidApp } from "./utils/platform";
 import {
   initEmployeePushNotifications,
   setAppIconBadge,
+  shouldEmitAlert,
   showBrowserOrDesktopNotification,
   unregisterEmployeePushToken,
 } from "./utils/pushNotifications";
@@ -573,18 +574,12 @@ export default function App() {
   const seenNotifIdsRef = useRef(null);
 
   const fireDesktopAlert = (dedupeKey, title, body, linkPath, category = "GramBasket Alert") => {
-    if (dedupeKey) {
-      if (recentNotifKeysRef.current.has(dedupeKey)) return;
-      recentNotifKeysRef.current.add(dedupeKey);
-      if (recentNotifKeysRef.current.size > 150) {
-        const first = recentNotifKeysRef.current.values().next().value;
-        recentNotifKeysRef.current.delete(first);
-      }
-    }
+    if (!shouldEmitAlert(dedupeKey, title, body)) return false;
     if (presenceStatusRef.current !== "dnd") {
       playEmployeeNotificationChime();
       showBrowserOrDesktopNotification(title, body, linkPath, category);
     }
+    return true;
   };
 
   useEffect(() => {

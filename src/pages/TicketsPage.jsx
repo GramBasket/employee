@@ -199,6 +199,8 @@ export default function TicketsPage({ token, profile, lastWsEvent = null, onTick
                         ? "wfh"
                         : cat === "shift_change"
                         ? "evening"
+                        : cat === "leave"
+                        ? "casual"
                         : "present",
                     target_date: cat === "shift_change" ? tomorrow : form.target_date,
                   });
@@ -331,6 +333,9 @@ export default function TicketsPage({ token, profile, lastWsEvent = null, onTick
                       <option value="half_day">Half Day</option>
                       <option value="casual">Casual Leave</option>
                       <option value="sick">Sick Leave</option>
+                      <option value="emergency">Emergency Leave</option>
+                      <option value="earned">Earned Leave</option>
+                      <option value="unpaid">Unpaid Leave</option>
                     </select>
                   </div>
                 )}

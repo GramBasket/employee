@@ -172,10 +172,17 @@ function resolveToastIconPath() {
 
 function showCustomDesktopToast(payload) {
   try {
-    const display = screen.getPrimaryDisplay();
+    let display = screen.getPrimaryDisplay();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        display = screen.getDisplayNearestPoint(mainWindow.getBounds());
+      } catch {
+        // use primary
+      }
+    }
     const { width, height, x, y } = display.workArea;
-    const toastW = 380;
-    const toastH = 112;
+    const toastW = 390;
+    const toastH = 114;
     const left = Math.round(x + width - toastW - 18);
     const top = Math.round(y + height - toastH - 18);
     const iconPath = path.join(__dirname, process.platform === "win32" ? "icon.ico" : "icon.png");
@@ -191,7 +198,9 @@ function showCustomDesktopToast(payload) {
       x: left,
       y: top,
       frame: false,
-      transparent: true,
+      transparent: false,
+      backgroundColor: "#0f172a",
+      hasShadow: true,
       alwaysOnTop: true,
       skipTaskbar: true,
       resizable: false,
@@ -213,15 +222,15 @@ function showCustomDesktopToast(payload) {
 
     const html = `<!doctype html><html><head><meta charset="utf-8"><style>
       *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;}
-      body{background:transparent;overflow:hidden;padding:4px;}
-      .card{background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 100%);color:#f8fafc;border:1px solid rgba(129,140,248,.45);border-radius:16px;padding:12px 14px;display:flex;align-items:flex-start;gap:12px;box-shadow:0 14px 32px rgba(2,6,23,.55);cursor:pointer;height:102px;}
-      .logo{width:42px;height:42px;border-radius:11px;object-fit:contain;background:#fff;padding:3px;flex-shrink:0;}
+      html,body{background:#0f172a;overflow:hidden;height:100%;}
+      .card{background:linear-gradient(135deg,#0f172a 0%,#1e1b4b 100%);color:#f8fafc;border:1px solid rgba(129,140,248,.65);padding:14px 16px;display:flex;align-items:center;gap:12px;cursor:pointer;height:100%;width:100%;}
+      .logo{width:44px;height:44px;border-radius:11px;object-fit:contain;background:#fff;padding:3px;flex-shrink:0;}
       .meta{flex:1;min-width:0;}
-      .badge{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#a5b4fc;margin-bottom:2px;}
+      .badge{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#a5b4fc;margin-bottom:3px;}
       .title{font-size:13px;font-weight:800;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:3px;}
       .body{font-size:12px;color:#cbd5e1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35;}
     </style></head><body>
-      <div class="card" onclick="window.close()">
+      <div class="card">
         ${logoUri ? `<img class="logo" src="${logoUri}" alt="GramBasket"/>` : ""}
         <div class="meta">
           <div class="badge">${tag}</div>
@@ -231,20 +240,22 @@ function showCustomDesktopToast(payload) {
       </div>
     </body></html>`;
 
-    toastWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
-    toastWindow.once("ready-to-show", () => {
+    const revealToast = () => {
       if (toastWindow && !toastWindow.isDestroyed()) {
+        toastWindow.setAlwaysOnTop(true, "screen-saver");
         toastWindow.showInactive();
+        if (typeof toastWindow.moveTop === "function") toastWindow.moveTop();
       }
-    });
+    };
+
+    toastWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    toastWindow.once("ready-to-show", revealToast);
     toastWindow.on("closed", () => {
       toastWindow = null;
-      if (payload?.linkPath && mainWindow && !mainWindow.isDestroyed()) {
-        // Clicking the card closes toast and opens/focuses mainWindow via explicit IPC or close check below
-      }
     });
 
     toastWindow.webContents.on("did-finish-load", () => {
+      revealToast();
       toastWindow?.webContents.executeJavaScript(`
         document.querySelector('.card')?.addEventListener('click', () => {
           document.title = 'GBT_OPEN';
@@ -270,8 +281,9 @@ function showCustomDesktopToast(payload) {
         toastWindow = null;
       }
     }, 6500);
+    return true;
   } catch {
-    // ignore toast popup fallback errors
+    return false;
   }
 }
 
@@ -424,8 +436,8 @@ ipcMain.on("gbt:notify", (_evt, payload) => {
     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) {
       mainWindow.flashFrame(true);
     }
-    showCustomDesktopToast(payload);
-    if (Notification.isSupported()) {
+    const shown = showCustomDesktopToast(payload);
+    if (!shown && Notification.isSupported()) {
       const n = new Notification({
         title: payload?.title || "GramBasket Employee",
         body: payload?.body || "",

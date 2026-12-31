@@ -173,6 +173,9 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
   const [holidays, setHolidays] = useState([]);
   const [payouts, setPayouts] = useState([]);
   const [tickets, setTickets] = useState([]);
+  const [ticketFilter, setTicketFilter] = useState("active");
+  const [ticketSearch, setTicketSearch] = useState("");
+  const [leaveFilter, setLeaveFilter] = useState("pending");
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [ticketReply, setTicketReply] = useState("");
   const [transferModal, setTransferModal] = useState(null);
@@ -338,7 +341,8 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       setHolidays(h);
       setPayouts(p);
       setTickets(tcks);
-      if (tcks.length > 0 && !selectedTicket) setSelectedTicket(tcks[0]);
+      const firstActive = tcks.find((t) => ["open", "transferred", "in_review"].includes(t.status)) || tcks[0] || null;
+      if (tcks.length > 0 && !selectedTicket) setSelectedTicket(firstActive);
     } catch (err) {
       alert(err.message || "Failed to load HR data.");
     } finally {
@@ -634,12 +638,13 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
   const handleLeaveDecision = async (leave, decision) => {
     const note = prompt(
       `HR Final ${decision.toUpperCase()} Note (${leave.employee_name}):`,
-      decision === "approved" ? "Final approval granted by HR" : "Rejected by HR"
+      decision === "approved" ? "Approved by HR" : "Rejected by HR"
     );
     if (note === null) return;
     try {
       const updated = await hrDecideLeave(token, leave.id, decision, note);
       setLeaves((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+      silentRefreshHrData();
     } catch (err) {
       alert(err.message);
     }
@@ -649,9 +654,10 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
     e.preventDefault();
     if (!routeLeaveModal || !routeManagerId) return;
     try {
-      const updated = await hrSendLeaveToManager(token, routeLeaveModal.id, routeManagerId);
-      setLeaves((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+      await hrSendLeaveToManager(token, routeLeaveModal.id, routeManagerId);
+      setLeaves((prev) => prev.filter((l) => l.id !== routeLeaveModal.id));
       setRouteLeaveModal(null);
+      silentRefreshHrData();
     } catch (err) {
       alert(err.message);
     }
@@ -716,9 +722,19 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
     if (note === null) return;
     try {
       const updated = await decideTicket(token, ticket.id, { status: decision, note });
-      setTickets((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
-      setSelectedTicket(updated);
-      loadData();
+      setTickets((prev) => {
+        const next = prev.map((t) => (t.id === updated.id ? updated : t));
+        if (ticketFilter === "active") {
+          const nextActive = next.find(
+            (t) => t.id !== updated.id && ["open", "transferred", "in_review"].includes(t.status)
+          );
+          setSelectedTicket(nextActive || null);
+        } else {
+          setSelectedTicket(updated);
+        }
+        return next;
+      });
+      silentRefreshHrData();
     } catch (err) {
       alert(err.message || "Could not finalize ticket.");
     }
@@ -1627,8 +1643,49 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
           </div>
         </div>
         );
-      })() : activeSection === "leaves" ? (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-card overflow-x-auto">
+      })() : activeSection === "leaves" ? (() => {
+        const visibleLeaves = leaves.filter((l) => {
+          if (leaveFilter === "pending") return l.status === "pending";
+          if (leaveFilter === "completed") return l.status !== "pending";
+          return true;
+        });
+        const pendingLeavesCount = leaves.filter((l) => l.status === "pending").length;
+        const completedLeavesCount = leaves.filter((l) => l.status !== "pending").length;
+        const routeLeaveTargets = [
+          ...(reportingOptions.managers || []),
+          ...(reportingOptions.tls || []),
+          ...(reportingOptions.deputy_managers || []),
+          ...(reportingOptions.hods || []),
+          ...(managers || []),
+        ].filter((item, idx, arr) => item?.id && arr.findIndex((x) => x.id === item.id) === idx);
+        return (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-2xl border border-slate-200 px-4 py-3 shadow-card text-xs">
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { key: "pending", label: `Pending Action (${pendingLeavesCount})` },
+                { key: "completed", label: `Approved / History (${completedLeavesCount})` },
+                { key: "all", label: `All (${leaves.length})` },
+              ].map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setLeaveFilter(f.key)}
+                  className={`px-3 py-1.5 rounded-xl font-bold border ${
+                    leaveFilter === f.key
+                      ? "bg-brand-600 text-white border-brand-600"
+                      : "bg-slate-50 text-slate-700 border-slate-200"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <div className="text-[11px] text-slate-500 font-semibold">
+              Sending a leave to Manager / TL moves it out of HR to that Manager / TL directly.
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-card overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[11px]">
@@ -1636,18 +1693,18 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 <th className="py-3 px-4">Leave Type &amp; Dates</th>
                 <th className="py-3 px-4">Workflow &amp; Manager Comment</th>
                 <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">HR Final Action</th>
+                <th className="py-3 px-4 text-right">HR Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {leaves.length === 0 ? (
+              {visibleLeaves.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-10 text-center text-slate-400">
-                    No leave requests recorded.
+                    No leave requests in this view.
                   </td>
                 </tr>
               ) : (
-                leaves.map((l) => (
+                visibleLeaves.map((l) => (
                   <tr key={l.id}>
                     <td className="py-3 px-4">
                       <div className="font-bold text-slate-900">{l.employee_name}</div>
@@ -1710,11 +1767,13 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                               type="button"
                               onClick={() => {
                                 setRouteLeaveModal(l);
-                                setRouteManagerId(String(managers[0]?.id || ""));
+                                setRouteManagerId(
+                                  String(l.assigned_manager || routeLeaveTargets[0]?.id || "")
+                                );
                               }}
                               className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold"
                             >
-                              Send to Manager
+                              Send to Manager / TL
                             </button>
                           )}
                           <button
@@ -1722,7 +1781,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                             onClick={() => handleLeaveDecision(l, "approved")}
                             className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold inline-flex items-center gap-1"
                           >
-                            <Check className="w-3 h-3" /> Final Approve
+                            <Check className="w-3 h-3" /> Approve
                           </button>
                           <button
                             type="button"
@@ -1739,8 +1798,10 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
               )}
             </tbody>
           </table>
+          </div>
         </div>
-      ) : activeSection === "attendance" ? (() => {
+        );
+      })() : activeSection === "attendance" ? (() => {
         const pendingOtCount = records.filter(
           (r) => Number(r.overtime_candidate_hours || 0) > 0 && !r.overtime_approved
         ).length;
@@ -2078,22 +2139,67 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
           </div>
         </div>
         );
-      })() : activeSection === "tickets" ? (
+      })() : activeSection === "tickets" ? (() => {
+        const ACTIVE_STATUSES = new Set(["open", "transferred", "in_review"]);
+        const qNorm = ticketSearch.trim().toLowerCase();
+        const filteredTickets = tickets.filter((t) => {
+          const isAct = ACTIVE_STATUSES.has(t.status);
+          if (ticketFilter === "active" && !isAct) return false;
+          if (ticketFilter === "completed" && isAct) return false;
+          if (qNorm) {
+            const hay = `${t.ticket_number || ""} ${t.employee_name || ""} ${t.employee_code || ""} ${t.subject || ""} ${t.category_label || ""}`.toLowerCase();
+            if (!hay.includes(qNorm)) return false;
+          }
+          return true;
+        });
+        const activeTicketsCount = tickets.filter((t) => ACTIVE_STATUSES.has(t.status)).length;
+        const completedTicketsCount = tickets.length - activeTicketsCount;
+        const isSelectedActive = selectedTicket && ACTIVE_STATUSES.has(selectedTicket.status);
+        return (
         <div className="grid lg:grid-cols-12 gap-5 items-start text-xs">
           <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-card overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-              <div className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
-                <LifeBuoy className="w-4 h-4 text-brand-600" />
-                Scoped HR Ticket Queue ({tickets.length})
+            <div className="px-4 py-3 border-b border-slate-200 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
+                  <LifeBuoy className="w-4 h-4 text-brand-600" />
+                  HR Ticket Queue ({filteredTickets.length})
+                </div>
+                <div className="flex gap-1">
+                  {[
+                    { key: "active", label: `Pending (${activeTicketsCount})` },
+                    { key: "completed", label: `History (${completedTicketsCount})` },
+                    { key: "all", label: "All" },
+                  ].map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setTicketFilter(f.key)}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold border ${
+                        ticketFilter === f.key
+                          ? "bg-brand-600 text-white border-brand-600"
+                          : "bg-slate-50 text-slate-600 border-slate-200"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
               </div>
+              <input
+                type="text"
+                value={ticketSearch}
+                onChange={(e) => setTicketSearch(e.target.value)}
+                placeholder="Search by ticket #, employee name/code, or subject..."
+                className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+              />
             </div>
             <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
-              {tickets.length === 0 ? (
+              {filteredTickets.length === 0 ? (
                 <div className="p-6 text-center text-slate-400">
-                  No tickets in your HR queue.
+                  No tickets match this filter.
                 </div>
               ) : (
-                tickets.map((t) => (
+                filteredTickets.map((t) => (
                   <button
                     key={t.id}
                     type="button"
@@ -2140,6 +2246,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                       <strong>{selectedTicket.current_handler_name || "Assigned HR"}</strong>
                     </div>
                   </div>
+                  {isSelectedActive ? (
                   <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
@@ -2167,6 +2274,11 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                       <X className="w-3.5 h-3.5" /> Reject
                     </button>
                   </div>
+                  ) : (
+                    <span className="px-3 py-1 rounded-full bg-slate-100 text-slate-700 font-extrabold uppercase text-[10px]">
+                      Finalized: {selectedTicket.status}
+                    </span>
+                  )}
                 </div>
 
                 {selectedTicket.reporting_chain?.length > 0 && (
@@ -2224,7 +2336,8 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
             )}
           </div>
         </div>
-      ) : activeSection === "att_requests" ? (
+        );
+      })() : activeSection === "att_requests" ? (
         <div className="space-y-6">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-card overflow-x-auto">
             <div className="px-4 py-3 border-b border-slate-200 font-extrabold text-sm text-slate-900">
@@ -2469,22 +2582,30 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
               </button>
             </div>
             <p className="text-slate-600">
-              Routing <strong>{routeLeaveModal.employee_name}</strong>'s leave ({routeLeaveModal.start_date} → {routeLeaveModal.end_date}) to their Manager/TL. Final approval authority stays with HR.
+              Routing <strong>{routeLeaveModal.employee_name}</strong>'s leave ({routeLeaveModal.start_date} → {routeLeaveModal.end_date}) directly to their Manager or TL. Once transferred, it disappears from HR and is approved directly by that Manager / TL.
             </p>
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Select Manager / Lead *</label>
+              <label className="block font-bold text-slate-700 mb-1">Select Manager / TL *</label>
               <select
                 required
                 value={routeManagerId}
                 onChange={(e) => setRouteManagerId(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
               >
-                <option value="">Choose Manager / TL / Project Lead</option>
-                {managers.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.full_name} ({m.position_label} • {m.department})
-                  </option>
-                ))}
+                <option value="">Choose Manager / TL / Deputy Manager</option>
+                {[
+                  ...(reportingOptions.managers || []),
+                  ...(reportingOptions.tls || []),
+                  ...(reportingOptions.deputy_managers || []),
+                  ...(reportingOptions.hods || []),
+                  ...(managers || []),
+                ]
+                  .filter((m, idx, arr) => m?.id && arr.findIndex((x) => x.id === m.id) === idx)
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.full_name} ({m.position_label} • {m.department})
+                    </option>
+                  ))}
               </select>
             </div>
             <div className="flex justify-end gap-2">

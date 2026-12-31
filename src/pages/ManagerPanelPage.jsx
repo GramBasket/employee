@@ -94,7 +94,8 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
   const workLogs = data?.team_work_logs || [];
   const teamWarnings = data?.team_warnings || [];
   const teamWarningSummary = data?.team_warning_type_summary || [];
-  const pendingForManager = leaveReviews.filter((l) => l.workflow_stage === "manager_review");
+  const pendingForManager = leaveReviews.filter((l) => l.status === "pending");
+  const activeTickets = tickets.filter((t) => ["open", "transferred", "in_review"].includes(t.status));
 
   const handleRemoveWarning = async (w) => {
     const reason = window.prompt(
@@ -155,7 +156,7 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
       });
       setData((prev) => ({
         ...prev,
-        tickets: (prev?.tickets || []).map((t) => (t.id === updated.id ? updated : t)),
+        tickets: (prev?.tickets || []).filter((t) => t.id !== updated.id),
       }));
       setTicketModal(null);
       setTicketNote("");
@@ -275,10 +276,10 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
           <div>
             <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
               <LifeBuoy className="w-4 h-4 text-brand-600" />
-              Team &amp; HR-Transferred Support Tickets ({tickets.length})
+              Team &amp; HR-Transferred Support Tickets ({activeTickets.length})
             </h2>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Review tickets transferred by HR to you (TL / Deputy Manager / Manager / HOD) and send back your recommendation.
+              Review active tickets transferred by HR to you (TL / Deputy Manager / Manager / HOD).
             </p>
           </div>
         </div>
@@ -293,14 +294,14 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {tickets.length === 0 ? (
+              {activeTickets.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="py-6 text-center text-slate-400">
-                    No team tickets assigned right now.
+                    No active team tickets right now.
                   </td>
                 </tr>
               ) : (
-                tickets.map((t) => (
+                activeTickets.map((t) => (
                   <tr key={t.id}>
                     <td className="py-3 px-4">
                       <div className="font-mono font-extrabold text-brand-700">{t.ticket_number}</div>
@@ -359,10 +360,10 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
           <div>
             <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-brand-600" />
-              Team Leave Requests (HR Routed for Manager Comment)
+              Team &amp; HR-Transferred Leave Requests ({pendingForManager.length} pending)
             </h2>
             <p className="text-[11px] text-slate-500 mt-0.5">
-              Approve or reject with your comment; HR makes the final decision on leave grant.
+              Approve or reject leave requests directly; approved leaves immediately deduct from the employee&apos;s balance.
             </p>
           </div>
         </div>
@@ -411,14 +412,14 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
                       )}
                     </td>
                     <td className="py-3 px-4 text-right">
-                      {l.workflow_stage === "manager_review" ? (
+                      {l.status === "pending" ? (
                         <div className="inline-flex gap-1.5">
                           <button
                             type="button"
                             onClick={() => {
                               setReviewModal(l);
                               setDecision("approved");
-                              setComment("Approved from team workload perspective.");
+                              setComment("Approved by Manager.");
                             }}
                             className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold inline-flex items-center gap-1"
                           >
@@ -703,7 +704,7 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold text-slate-900">
-                Manager Leave Recommendation ({decision.toUpperCase()})
+                Confirm Leave {decision === "approved" ? "Approval" : "Rejection"}
               </h3>
               <button
                 type="button"
@@ -723,14 +724,13 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
             </div>
             <div>
               <label className="block font-bold text-slate-700 mb-1">
-                Manager Review Comment (Required for HR) *
+                Review Note (Optional)
               </label>
               <textarea
                 rows={3}
-                required
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
-                placeholder="Explain project coverage or why leave is approved/rejected..."
+                placeholder="Optional note on team coverage..."
                 className="w-full px-3 py-2 rounded-xl border border-slate-300"
               />
             </div>
@@ -749,7 +749,7 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
                   decision === "approved" ? "bg-emerald-600" : "bg-rose-600"
                 }`}
               >
-                {submitting ? "Submitting..." : `Send ${decision.toUpperCase()} Note to HR`}
+                {submitting ? "Saving..." : `Confirm ${decision.toUpperCase()}`}
               </button>
             </div>
           </form>

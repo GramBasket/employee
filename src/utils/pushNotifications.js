@@ -5,6 +5,25 @@ import { playEmployeeNotificationChime } from "./sound";
 
 const FCM_TOKEN_KEY = "gbt_emp_fcm_token_v1";
 
+export function shouldEmitAlert(dedupeKey = "", title = "", body = "") {
+  try {
+    if (typeof window === "undefined") return true;
+    const map = (window.__gbtAlertSeenMap = window.__gbtAlertSeenMap || new Map());
+    const now = Date.now();
+    for (const [k, ts] of map.entries()) {
+      if (now - ts > 12000) map.delete(k);
+    }
+    const contentSig = `${String(title || "").trim()}|${String(body || "").trim().slice(0, 120)}`;
+    if (dedupeKey && map.has(dedupeKey)) return false;
+    if (contentSig !== "|" && map.has(contentSig)) return false;
+    if (dedupeKey) map.set(dedupeKey, now);
+    if (contentSig !== "|") map.set(contentSig, now);
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 export async function registerEmployeePushToken(authToken, fcmToken, platform = getClientPlatform()) {
   if (!authToken || !fcmToken) return false;
   try {
@@ -253,10 +272,11 @@ export async function initEmployeePushNotifications(authToken, onAlert) {
     }
 
     const unsub = onMessage(messaging, (payload) => {
-      playEmployeeNotificationChime();
       const title = payload?.notification?.title || "Employee Hub Alert";
       const body = payload?.notification?.body || "";
       const link = payload?.data?.link_url || "/dashboard";
+      if (!shouldEmitAlert("", title, body)) return;
+      playEmployeeNotificationChime();
       showBrowserOrDesktopNotification(title, body, link);
       onAlert?.({
         title,
