@@ -65,7 +65,12 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
 
   const handleAvatarChange = (e) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      setError("Profile photo must be under 15 MB.");
+      return;
+    }
     setAvatarFile(file);
     const url = URL.createObjectURL(file);
     setAvatarPreview(url);

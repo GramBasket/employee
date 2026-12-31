@@ -362,6 +362,7 @@ export default function App() {
   const [avatarUpload, setAvatarUpload] = useState(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileNotice, setProfileNotice] = useState("");
+  const [profileError, setProfileError] = useState("");
 
   // Payslip Modal
   const [payslipModal, setPayslipModal] = useState(null);
@@ -1070,24 +1071,31 @@ export default function App() {
     }
   };
 
-  const handleSaveProfile = async (e) => {
-    e.preventDefault();
+  const handleSaveProfile = async (e, directAvatarFile = null) => {
+    if (e?.preventDefault) e.preventDefault();
     setSavingProfile(true);
     setProfileNotice("");
+    setProfileError("");
+    const fileToSend = directAvatarFile || avatarUpload;
     try {
       let res;
-      if (avatarUpload) {
+      if (fileToSend) {
+        if (fileToSend.size > 15 * 1024 * 1024) {
+          throw new Error("Profile picture must be under 15 MB.");
+        }
         const fd = new FormData();
-        fd.append("phone", profileForm.phone);
-        fd.append("alternate_phone", profileForm.alternate_phone);
-        fd.append("personal_email", profileForm.personal_email || "");
-        fd.append("address", profileForm.address);
-        fd.append("permanent_address", profileForm.permanent_address);
-        fd.append("emergency_contact", profileForm.emergency_contact);
-        fd.append("blood_group", profileForm.blood_group);
-        fd.append("skills", profileForm.skills || "");
-        if (profileForm.reason) fd.append("reason", profileForm.reason);
-        fd.append("avatar", avatarUpload);
+        if (!directAvatarFile) {
+          fd.append("phone", profileForm.phone || "");
+          fd.append("alternate_phone", profileForm.alternate_phone || "");
+          fd.append("personal_email", profileForm.personal_email || "");
+          fd.append("address", profileForm.address || "");
+          fd.append("permanent_address", profileForm.permanent_address || "");
+          fd.append("emergency_contact", profileForm.emergency_contact || "");
+          fd.append("blood_group", profileForm.blood_group || "");
+          fd.append("skills", profileForm.skills || "");
+        }
+        fd.append("reason", profileForm.reason || "Updated profile portrait photo");
+        fd.append("avatar", fileToSend);
         res = await updateMyProfile(token, fd);
         setAvatarUpload(null);
       } else {
@@ -1111,11 +1119,15 @@ export default function App() {
       }
       const noticeMsg =
         res.detail ||
-        "Profile & photo change request submitted to Assigned HR for approval.";
+        (res.approval_required
+          ? "Profile photo submitted to Assigned HR for approval."
+          : "Profile picture updated.");
       setProfileNotice(noticeMsg);
       setProfileForm((prev) => ({ ...prev, reason: "" }));
     } catch (err) {
-      alert(err.message);
+      const msg = err?.message || "Could not upload profile photo.";
+      setProfileError(msg);
+      alert(msg);
     } finally {
       setSavingProfile(false);
     }
@@ -3152,7 +3164,9 @@ export default function App() {
                 setAvatarUpload={setAvatarUpload}
                 savingProfile={savingProfile}
                 profileNotice={profileNotice}
+                profileError={profileError}
                 onSaveProfile={handleSaveProfile}
+                onUploadAvatar={(file) => handleSaveProfile(null, file)}
               />
             )}
 

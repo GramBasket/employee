@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   Award,
   BadgeCheck,
   Briefcase,
@@ -16,6 +17,7 @@ import {
   HeartPulse,
   Landmark,
   Layers,
+  Loader2,
   Mail,
   MapPin,
   Phone,
@@ -63,15 +65,35 @@ export default function ProfilePage({
   setAvatarUpload,
   savingProfile,
   profileNotice,
+  profileError,
   onSaveProfile,
+  onUploadAvatar,
 }) {
   const [activeSection, setActiveSection] = useState("all");
   const [photoZoom, setPhotoZoom] = useState(null);
+  const [localPreview, setLocalPreview] = useState("");
+  const [avatarImgErr, setAvatarImgErr] = useState(false);
 
-  const previewAvatarUrl = useMemo(() => {
-    if (avatarUpload) return URL.createObjectURL(avatarUpload);
-    return profile?.avatar_url || "";
-  }, [avatarUpload, profile?.avatar_url]);
+  useEffect(() => {
+    if (!avatarUpload) {
+      setLocalPreview("");
+      return;
+    }
+    const url = URL.createObjectURL(avatarUpload);
+    setLocalPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [avatarUpload]);
+
+  const pendingPhotoReq = (workspace?.pending_profile_requests || []).find(
+    (pr) => pr.status === "pending" && pr.requested_avatar_url
+  );
+
+  const previewAvatarUrl =
+    localPreview || profile?.avatar_url || pendingPhotoReq?.requested_avatar_url || "";
+
+  useEffect(() => {
+    setAvatarImgErr(false);
+  }, [previewAvatarUrl]);
 
   const edu = profile?.education_details || {};
   const prevExp = profile?.previous_experience || {};
@@ -137,10 +159,11 @@ export default function ProfilePage({
           <div className="relative shrink-0 group">
             <div className="absolute -inset-1 rounded-[28px] bg-gradient-to-br from-indigo-400 via-sky-400 to-emerald-400 opacity-75 blur-sm group-hover:opacity-100 transition duration-300" />
             <div className="relative w-32 h-44 sm:w-36 sm:h-48 rounded-[26px] overflow-hidden border-2 border-white/30 bg-slate-900 shadow-2xl flex items-center justify-center">
-              {previewAvatarUrl ? (
+              {previewAvatarUrl && !avatarImgErr ? (
                 <img
                   src={previewAvatarUrl}
                   alt={profile?.full_name}
+                  onError={() => setAvatarImgErr(true)}
                   onClick={() =>
                     setPhotoZoom({
                       url: previewAvatarUrl,
@@ -155,20 +178,42 @@ export default function ProfilePage({
                 </div>
               )}
 
+              {savingProfile && (
+                <div className="absolute inset-0 bg-slate-950/65 flex flex-col items-center justify-center gap-1.5 text-[10px] font-bold text-white">
+                  <Loader2 className="w-5 h-5 animate-spin text-indigo-300" />
+                  <span>Uploading...</span>
+                </div>
+              )}
+
+              {!profile?.avatar_url && pendingPhotoReq?.requested_avatar_url && !localPreview && (
+                <div className="absolute top-2 left-2 right-2 text-center px-2 py-0.5 rounded-full bg-amber-500/90 text-slate-950 font-extrabold text-[9px] uppercase tracking-wide shadow">
+                  Pending HR Approval
+                </div>
+              )}
+
               <label
                 className="absolute bottom-2.5 right-2.5 p-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg cursor-pointer transition transform hover:scale-105"
-                title="Change Portrait Photo (HR Approved)"
+                title="Upload or Change Portrait Photo"
               >
                 <Camera className="w-4 h-4" />
                 <input
                   type="file"
                   accept="image/*"
+                  disabled={savingProfile}
                   className="hidden"
-                  onChange={(e) => setAvatarUpload(e.target.files?.[0] || null)}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0] || null;
+                    e.target.value = "";
+                    if (!f) return;
+                    setAvatarUpload(f);
+                    if (onUploadAvatar) {
+                      await onUploadAvatar(f);
+                    }
+                  }}
                 />
               </label>
 
-              {previewAvatarUrl && (
+              {previewAvatarUrl && !avatarImgErr && (
                 <button
                   type="button"
                   onClick={() =>
@@ -216,6 +261,29 @@ export default function ProfilePage({
           </div>
         </div>
       </div>
+
+      {/* Immediate Upload / Error Feedback */}
+      {(profileNotice || profileError || avatarImgErr) && (
+        <div
+          className={`p-3.5 rounded-2xl border font-bold flex items-center gap-2 text-xs ${
+            profileError || avatarImgErr
+              ? "bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-200"
+              : "bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
+          }`}
+        >
+          {profileError || avatarImgErr ? (
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          )}
+          <span>
+            {profileError ||
+              (avatarImgErr
+                ? "Could not load your portrait image from storage. Click the Camera icon to upload a fresh photo."
+                : profileNotice)}
+          </span>
+        </div>
+      )}
 
       {/* Interactive Section Switcher */}
       <div className="flex flex-wrap items-center gap-2">
@@ -570,9 +638,18 @@ export default function ProfilePage({
                       className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-slate-800 truncate">
-                          {pr.reason || "Profile / Photo Change"}
-                        </span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          {pr.requested_avatar_url && (
+                            <img
+                              src={pr.requested_avatar_url}
+                              alt="Pending upload"
+                              className="w-8 h-8 rounded-lg avatar-hq border border-slate-200 shrink-0"
+                            />
+                          )}
+                          <span className="font-bold text-slate-800 truncate">
+                            {pr.reason || "Profile / Photo Change"}
+                          </span>
+                        </div>
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${
                             pr.status === "approved"
