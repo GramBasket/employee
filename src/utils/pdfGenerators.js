@@ -3,14 +3,21 @@ import autoTable from "jspdf-autotable";
 import { fetchAvatarDataUrl } from "../services/api";
 import { buildVerifyUrl, generateBrandedVerifyQrDataUrl } from "./qrWithLogo";
 
-async function blobToJpegDataUrl(blob) {
+async function blobToCrispSquarePngDataUrl(blob) {
   const bitmap = await createImageBitmap(blob);
+  const side = Math.min(bitmap.width, bitmap.height);
+  const sx = Math.max(0, Math.floor((bitmap.width - side) / 2));
+  // Favor top-20% crop for portrait photos so faces are never cut off
+  const sy = bitmap.height > bitmap.width ? Math.floor((bitmap.height - side) * 0.2) : 0;
+  const targetSide = Math.max(side, 512);
   const canvas = document.createElement("canvas");
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
+  canvas.width = side >= 512 ? side : targetSide;
+  canvas.height = canvas.width;
   const ctx = canvas.getContext("2d");
-  ctx.drawImage(bitmap, 0, 0);
-  return canvas.toDataURL("image/jpeg", 0.92);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/png");
 }
 
 async function loadImageDataUrl(url, token = "") {
@@ -21,7 +28,7 @@ async function loadImageDataUrl(url, token = "") {
       if (dataUri && dataUri.startsWith("data:image/")) {
         const res = await fetch(dataUri);
         const blob = await res.blob();
-        return await blobToJpegDataUrl(blob);
+        return await blobToCrispSquarePngDataUrl(blob);
       }
     } catch {
       // Fall back to direct URL fetch below
@@ -48,7 +55,7 @@ async function loadImageDataUrl(url, token = "") {
       });
       if (res.ok) {
         const blob = await res.blob();
-        return await blobToJpegDataUrl(blob);
+        return await blobToCrispSquarePngDataUrl(blob);
       }
     } catch {
       return null;
@@ -108,9 +115,9 @@ export async function downloadOfficialIdCardPdf(profile, token = "") {
     align: "center",
   });
 
-  // Photo or Initials
+  // Photo or Initials (lossless PNG, square-cropped without stretching)
   if (photoDataUrl) {
-    doc.addImage(photoDataUrl, "JPEG", cx + 49, cy + 26, 36, 36, undefined, "FAST");
+    doc.addImage(photoDataUrl, "PNG", cx + 49, cy + 26, 36, 36, undefined, "NONE");
     doc.setDrawColor(79, 70, 229);
     doc.roundedRect(cx + 49, cy + 26, 36, 36, 2, 2, "S");
   } else {

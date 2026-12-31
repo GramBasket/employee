@@ -1,7 +1,6 @@
 export const TOKEN_KEY = "gbt_employee_token";
 export const PROFILE_HINT_KEY = "gbt_employee_profile_hint";
 export const LAST_ACTIVE_KEY = "gbt_emp_last_active_at_v1";
-export const INACTIVITY_MFA_TIMEOUT_MS = 60 * 60 * 1000; // 1 hour
 
 let lastActivityWriteMs = 0;
 
@@ -145,9 +144,5 @@ export function recordSessionActivity(force = false) {
 }
 
 export function isSessionMfaLockExpired() {
-  const token = hydratePersistentAuth().token;
-  if (!token) return false;
-  const last = getLastActiveAt();
-  if (!last) return false;
-  return Date.now() - last > INACTIVITY_MFA_TIMEOUT_MS;
+  return false;
 }

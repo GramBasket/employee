@@ -1,9 +1,11 @@
 import React, { useState } from "react";
 import {
+  Briefcase,
   Camera,
   CheckCircle2,
   FileText,
   GraduationCap,
+  Landmark,
   Loader2,
   LogOut,
   MapPin,
@@ -17,8 +19,12 @@ import ThemeToggle from "../components/ThemeToggle";
 export default function OnboardingProfilePage({ token, profile, onCompleted, onLogout }) {
   const [fullName, setFullName] = useState(profile?.full_name || "");
   const [email, setEmail] = useState(profile?.email || profile?.work_email || "");
+  const [personalEmail, setPersonalEmail] = useState(profile?.personal_email || "");
   const [phone, setPhone] = useState(profile?.phone || "");
   const [alternatePhone, setAlternatePhone] = useState(profile?.alternate_phone || "");
+  const [dateOfBirth, setDateOfBirth] = useState(profile?.date_of_birth || "");
+  const [gender, setGender] = useState(profile?.gender || "");
+  const [maritalStatus, setMaritalStatus] = useState(profile?.marital_status || "");
   const [bloodGroup, setBloodGroup] = useState(profile?.blood_group || "");
   const [emergencyContact, setEmergencyContact] = useState(profile?.emergency_contact || "");
 
@@ -29,6 +35,20 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
   const [courseStatus, setCourseStatus] = useState(profile?.education_details?.course_status || "completed");
   const [startingYear, setStartingYear] = useState(profile?.education_details?.starting_year || "");
   const [passingYear, setPassingYear] = useState(profile?.education_details?.passing_year || "");
+
+  const [skills, setSkills] = useState(profile?.skills || "");
+  const [previousCompany, setPreviousCompany] = useState(profile?.previous_experience?.previous_company || "");
+  const [previousRole, setPreviousRole] = useState(profile?.previous_experience?.previous_role || "");
+  const [experienceYears, setExperienceYears] = useState(profile?.previous_experience?.experience_years || "");
+  const [linkedinUrl, setLinkedinUrl] = useState(profile?.previous_experience?.linkedin_url || "");
+  const [bio, setBio] = useState(profile?.previous_experience?.bio || "");
+
+  const [bankName, setBankName] = useState(profile?.bank_name || "");
+  const [bankAccount, setBankAccount] = useState(profile?.bank_account_masked || "");
+  const [ifscCode, setIfscCode] = useState(profile?.ifsc_code || "");
+  const [panMasked, setPanMasked] = useState(profile?.pan_masked || "");
+  const [aadhaarMasked, setAadhaarMasked] = useState(profile?.aadhaar_masked || "");
+  const [uanNumber, setUanNumber] = useState(profile?.uan_number || "");
 
   const [presentAddress, setPresentAddress] = useState(profile?.address || "");
   const [sameAsPresent, setSameAsPresent] = useState(false);
@@ -77,8 +97,12 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
     const fd = new FormData();
     fd.append("full_name", fullName.trim());
     fd.append("email", email.trim());
+    if (personalEmail.trim()) fd.append("personal_email", personalEmail.trim());
     fd.append("phone", phone.trim());
     fd.append("alternate_phone", alternatePhone.trim());
+    if (dateOfBirth) fd.append("date_of_birth", dateOfBirth);
+    if (gender) fd.append("gender", gender);
+    if (maritalStatus) fd.append("marital_status", maritalStatus);
     fd.append("blood_group", bloodGroup.trim());
     fd.append("emergency_contact", emergencyContact.trim() || alternatePhone.trim());
     fd.append("university_name", universityName.trim());
@@ -88,6 +112,18 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
     fd.append("course_status", courseStatus);
     fd.append("starting_year", startingYear.trim());
     fd.append("passing_year", passingYear.trim());
+    if (skills.trim()) fd.append("skills", skills.trim());
+    if (previousCompany.trim()) fd.append("previous_company", previousCompany.trim());
+    if (previousRole.trim()) fd.append("previous_role", previousRole.trim());
+    if (experienceYears.trim()) fd.append("experience_years", experienceYears.trim());
+    if (linkedinUrl.trim()) fd.append("linkedin_url", linkedinUrl.trim());
+    if (bio.trim()) fd.append("bio", bio.trim());
+    if (bankName.trim()) fd.append("bank_name", bankName.trim());
+    if (bankAccount.trim()) fd.append("bank_account_masked", bankAccount.trim());
+    if (ifscCode.trim()) fd.append("ifsc_code", ifscCode.trim());
+    if (panMasked.trim()) fd.append("pan_masked", panMasked.trim());
+    if (aadhaarMasked.trim()) fd.append("aadhaar_masked", aadhaarMasked.trim());
+    if (uanNumber.trim()) fd.append("uan_number", uanNumber.trim());
     fd.append("present_address", presentAddress.trim());
     fd.append("same_as_present", sameAsPresent ? "true" : "false");
     fd.append(
@@ -158,13 +194,13 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
             </div>
 
             <div className="flex flex-col sm:flex-row gap-5 items-center sm:items-start">
-              <label className="w-28 shrink-0 flex flex-col items-center gap-2 cursor-pointer group">
-                <div className="w-28 h-28 rounded-2xl border-2 border-dashed border-brand-400 bg-slate-50 overflow-hidden flex flex-col items-center justify-center text-slate-400 group-hover:border-brand-600">
+              <label className="w-32 shrink-0 flex flex-col items-center gap-2 cursor-pointer group">
+                <div className="w-32 h-40 rounded-2xl border-2 border-dashed border-brand-400 bg-slate-50 overflow-hidden flex flex-col items-center justify-center text-slate-400 group-hover:border-brand-600">
                   {avatarPreview ? (
                     <img
                       src={avatarPreview}
                       alt="Profile Preview"
-                      className="w-full h-full object-cover"
+                      className="w-full h-full avatar-hq"
                     />
                   ) : (
                     <>
@@ -198,7 +234,7 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Email Address *</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Official Email Address *</label>
                   <input
                     type="email"
                     required
@@ -206,6 +242,52 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
                     onChange={(e) => setEmail(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300"
                   />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Personal Email Address *</label>
+                  <input
+                    type="email"
+                    required
+                    value={personalEmail}
+                    onChange={(e) => setPersonalEmail(e.target.value)}
+                    placeholder="personal@gmail.com"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Date of Birth *</label>
+                  <input
+                    type="date"
+                    required
+                    value={dateOfBirth}
+                    onChange={(e) => setDateOfBirth(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Gender</label>
+                  <select
+                    value={gender}
+                    onChange={(e) => setGender(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                  >
+                    <option value="">Select</option>
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Non-Binary / Other">Non-Binary / Other</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Marital Status</label>
+                  <select
+                    value={maritalStatus}
+                    onChange={(e) => setMaritalStatus(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                  >
+                    <option value="">Select</option>
+                    <option value="Single">Single</option>
+                    <option value="Married">Married</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Primary Phone Number *</label>
@@ -434,13 +516,161 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
             </div>
           </section>
 
-          {/* 4. Policies Consent & Submit */}
+          {/* 4. Professional Skills & Work Experience + Banking / Statutory Details */}
+          <section className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-card space-y-4 text-xs">
+            <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+              <Briefcase className="w-4 h-4 text-brand-600" />
+              <h2 className="text-sm font-extrabold text-slate-900">
+                4. Professional Skills, Work Background &amp; Banking Details
+              </h2>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3.5">
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-slate-700 mb-1">Key Skills &amp; Competencies *</label>
+                <input
+                  type="text"
+                  required
+                  value={skills}
+                  onChange={(e) => setSkills(e.target.value)}
+                  placeholder="e.g. React, Python, Logistics, Tally, HR Operations"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Total Experience (Years)</label>
+                <input
+                  type="text"
+                  value={experienceYears}
+                  onChange={(e) => setExperienceYears(e.target.value)}
+                  placeholder="0 for Fresher, or e.g. 2.5"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Previous Company (If any)</label>
+                <input
+                  type="text"
+                  value={previousCompany}
+                  onChange={(e) => setPreviousCompany(e.target.value)}
+                  placeholder="Company name"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Previous Designation</label>
+                <input
+                  type="text"
+                  value={previousRole}
+                  onChange={(e) => setPreviousRole(e.target.value)}
+                  placeholder="Previous job title"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">LinkedIn / Portfolio URL</label>
+                <input
+                  type="url"
+                  value={linkedinUrl}
+                  onChange={(e) => setLinkedinUrl(e.target.value)}
+                  placeholder="https://linkedin.com/in/..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-slate-700 mb-1">Short Professional Bio</label>
+                <textarea
+                  rows={2}
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                  placeholder="Brief summary of your background and work focus..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100">
+              <div className="flex items-center gap-2 font-extrabold text-slate-800 mb-3">
+                <Landmark className="w-4 h-4 text-emerald-600" />
+                Payroll Bank &amp; Statutory KYC Identity
+              </div>
+              <div className="grid sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Bank Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    placeholder="HDFC / SBI / ICICI"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Account Number *</label>
+                  <input
+                    type="text"
+                    required
+                    value={bankAccount}
+                    onChange={(e) => setBankAccount(e.target.value)}
+                    placeholder="Stored securely (masked)"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">IFSC Code *</label>
+                  <input
+                    type="text"
+                    required
+                    value={ifscCode}
+                    onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
+                    placeholder="HDFC0001234"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">PAN Number *</label>
+                  <input
+                    type="text"
+                    required
+                    value={panMasked}
+                    onChange={(e) => setPanMasked(e.target.value.toUpperCase())}
+                    placeholder="ABCDE1234F"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Aadhaar Number (12 digits) *</label>
+                  <input
+                    type="text"
+                    required
+                    value={aadhaarMasked}
+                    onChange={(e) => setAadhaarMasked(e.target.value)}
+                    placeholder="XXXX-XXXX-1234"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">UAN Number (Optional)</label>
+                  <input
+                    type="text"
+                    value={uanNumber}
+                    onChange={(e) => setUanNumber(e.target.value)}
+                    placeholder="If prior PF exists"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* 5. Policies Consent & Submit */}
           <section className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-card space-y-4 text-xs">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
                 <h2 className="text-sm font-extrabold text-slate-900">
-                  4. GramBasket Privacy Policy & Terms of Employment
+                  5. GramBasket Privacy Policy & Terms of Employment
                 </h2>
               </div>
               <button

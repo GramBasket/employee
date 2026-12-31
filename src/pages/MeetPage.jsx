@@ -13,6 +13,8 @@ import {
   MoreVertical,
   Phone,
   Plus,
+  RefreshCw,
+  Shield,
   Sparkles,
   Users,
   Video,
@@ -309,7 +311,7 @@ export default function MeetPage({
               GramBasket Meet &amp; Voice Calls
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Google Meet format codes (<span className="font-mono font-bold">abc-defg-hij</span>), Call Lobby, 100+ participant rooms &amp; Screen Share.
+              Employee Code links (<span className="font-mono font-bold">GBT1001-4829KMP</span>), Pre-Join Lobby, Live Voice Wave &amp; Screen Share.
             </p>
           </div>
         </div>
@@ -320,10 +322,24 @@ export default function MeetPage({
             <input
               value={joinInput}
               onChange={(e) => setJoinInput(e.target.value)}
-              placeholder="Enter code (abc-defg-hij) or link..."
+              placeholder="Enter code (GBT1001-4829KMP) or link..."
               className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900/70 outline-none focus:ring-2 focus:ring-brand-500"
             />
           </div>
+          <div className="rounded-xl px-3 py-2 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 flex items-center gap-2">
+            {callType === "video" ? (
+              <>
+                <RefreshCw className="w-3.5 h-3.5 text-brand-600 shrink-0" />
+                <span><strong>Video Call Link:</strong> Reusable — teammates can rejoin via the same code/link even if ended.</span>
+              </>
+            ) : (
+              <>
+                <Shield className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span><strong>Voice Call Link:</strong> Single-session — link expires permanently once Host ends call for everyone.</span>
+              </>
+            )}
+          </div>
+
           <button
             type="submit"
             className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shrink-0"
@@ -425,6 +441,20 @@ export default function MeetPage({
                 );
               })}
             </div>
+          </div>
+
+          <div className="rounded-xl px-3 py-2 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 flex items-center gap-2">
+            {callType === "video" ? (
+              <>
+                <RefreshCw className="w-3.5 h-3.5 text-brand-600 shrink-0" />
+                <span><strong>Video Call Link:</strong> Reusable — teammates can rejoin via the same code/link even if ended.</span>
+              </>
+            ) : (
+              <>
+                <Shield className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span><strong>Voice Call Link:</strong> Single-session — link expires permanently once Host ends call for everyone.</span>
+              </>
+            )}
           </div>
 
           <button

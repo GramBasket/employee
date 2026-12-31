@@ -44,6 +44,67 @@ export async function unregisterEmployeePushToken(authToken) {
   }
 }
 
+function renderBadgeOverlayDataUrl(count) {
+  try {
+    if (typeof document === "undefined" || count <= 0) return "";
+    const label = count > 99 ? "99+" : String(count);
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return "";
+    ctx.clearRect(0, 0, 64, 64);
+    ctx.fillStyle = "#e11d48";
+    ctx.beginPath();
+    ctx.arc(32, 32, 30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font =
+      label.length >= 3
+        ? "800 24px system-ui, -apple-system, Segoe UI, sans-serif"
+        : label.length === 2
+        ? "800 30px system-ui, -apple-system, Segoe UI, sans-serif"
+        : "800 36px system-ui, -apple-system, Segoe UI, sans-serif";
+    ctx.fillText(label, 32, 34);
+    return canvas.toDataURL("image/png");
+  } catch {
+    return "";
+  }
+}
+
+export function setAppIconBadge(count) {
+  const safeCount = Math.max(0, Number(count || 0) || 0);
+  try {
+    if (typeof document !== "undefined") {
+      document.title =
+        safeCount > 0 ? `(${safeCount}) GramBasket Employee` : "GramBasket Employee";
+    }
+    if (typeof navigator !== "undefined") {
+      if (safeCount > 0 && typeof navigator.setAppBadge === "function") {
+        navigator.setAppBadge(safeCount).catch(() => {});
+      } else if (safeCount === 0 && typeof navigator.clearAppBadge === "function") {
+        navigator.clearAppBadge().catch(() => {});
+      }
+    }
+    if (typeof window !== "undefined") {
+      if (window.gbtDesktop?.setBadgeCount) {
+        const dataUrl = safeCount > 0 ? renderBadgeOverlayDataUrl(safeCount) : "";
+        window.gbtDesktop.setBadgeCount(safeCount, dataUrl);
+      }
+      if (window.AndroidAuthBridge?.setBadgeCount) {
+        window.AndroidAuthBridge.setBadgeCount(safeCount);
+      }
+    }
+  } catch {
+    // ignore badge update errors
+  }
+}
+
 export function showBrowserOrDesktopNotification(
   title,
   body,

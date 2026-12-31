@@ -24,7 +24,12 @@ export default function FirstLoginPasswordPage({ token, profile, onCompleted, on
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const checks = getPasswordChecks(newPassword);
+  const pwContext = {
+    fullName: profile?.full_name || "",
+    employeeCode: profile?.employee_code || "",
+    email: profile?.email || profile?.work_email || profile?.personal_email || "",
+  };
+  const checks = getPasswordChecks(newPassword, pwContext);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -33,9 +38,9 @@ export default function FirstLoginPasswordPage({ token, profile, onCompleted, on
       setError("New password and confirm password do not match.");
       return;
     }
-    if (!isStrongPassword(newPassword)) {
+    if (!isStrongPassword(newPassword, pwContext)) {
       setError(
-        "Password must be at least 8 characters and include uppercase, lowercase, number, and special symbol."
+        "Password must be >8 chars with uppercase, lowercase, number, and symbol, without your name, common words, or serial sequences."
       );
       return;
     }
@@ -129,7 +134,7 @@ export default function FirstLoginPasswordPage({ token, profile, onCompleted, on
                   required
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Min 8 chars (A-z, 0-9, symbol)"
+                  placeholder="More than 8 chars (A-Z, a-z, 0-9, symbol)"
                   className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-brand-600 focus:outline-none"
                 />
                 <button

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   Award,
   BadgeCheck,
   Building2,
@@ -22,6 +23,7 @@ import {
   RefreshCw,
   Shield,
   SlidersHorizontal,
+  Trash2,
   User,
   UserCheck,
   X,
@@ -36,6 +38,7 @@ import {
   hrResetEmployeeMfa,
   hrResendOnboarding,
   hrUpdateStaff,
+  managerRemoveWarning,
 } from "../services/api";
 
 const EXECUTIVE_POSITIONS = new Set(["ceo", "founder", "cfo", "coo", "cto", "director", "admin"]);
@@ -110,6 +113,61 @@ export function getLiveStatusBadgeStyle(state) {
     default:
       return "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700";
   }
+}
+
+function calcWorkingHoursDetail(ciHHMM, coHHMM, brkMins) {
+  if (!ciHHMM || !coHHMM) return "0.00";
+  const [ih, im] = ciHHMM.split(":").map(Number);
+  const [oh, om] = coHHMM.split(":").map(Number);
+  if ([ih, im, oh, om].some((n) => Number.isNaN(n))) return "0.00";
+  let inMins = ih * 60 + im;
+  let outMins = oh * 60 + om;
+  if (outMins <= inMins) outMins += 24 * 60;
+  const netMins = Math.max(0, outMins - inMins - Number(brkMins || 0));
+  return (netMins / 60).toFixed(2);
+}
+
+function applyAttendancePresetDetail(prev, nextStatus) {
+  if (nextStatus === "present" || nextStatus === "wfh") {
+    return {
+      ...prev,
+      status: nextStatus,
+      check_in_time: "09:00",
+      check_out_time: "18:00",
+      total_break_minutes: "60",
+      hours_worked: "8.00",
+    };
+  }
+  if (nextStatus === "half_day") {
+    return {
+      ...prev,
+      status: nextStatus,
+      check_in_time: "09:00",
+      check_out_time: "13:30",
+      total_break_minutes: "30",
+      hours_worked: "4.00",
+    };
+  }
+  if (nextStatus === "on_leave") {
+    return {
+      ...prev,
+      status: nextStatus,
+      check_in_time: "",
+      check_out_time: "",
+      total_break_minutes: "0",
+      hours_worked: "0.00",
+      leave_type: prev.leave_type || "casual",
+      leave_reason: prev.leave_reason || "",
+    };
+  }
+  return {
+    ...prev,
+    status: nextStatus,
+    check_in_time: "",
+    check_out_time: "",
+    total_break_minutes: "0",
+    hours_worked: "0.00",
+  };
 }
 
 export default function EmployeeDetailModal({
@@ -250,24 +308,31 @@ export default function EmployeeDetailModal({
     const curStatus = dayOrRecord?.status || ls.attendance_status || "present";
     const safeStatus =
       curStatus === "upcoming" || !curStatus ? "present" : curStatus;
+    const isFull = safeStatus === "present" || safeStatus === "wfh";
+    const existingCi = isoToTimeInput(dayOrRecord?.check_in_at);
+    const existingCo = isoToTimeInput(dayOrRecord?.check_out_at);
     const hrs =
       dayOrRecord?.hours_worked && Number(dayOrRecord.hours_worked) > 0
         ? String(dayOrRecord.hours_worked)
         : safeStatus === "half_day"
-        ? "4.50"
-        : safeStatus === "present" || safeStatus === "wfh"
+        ? "4.00"
+        : isFull
         ? "8.00"
         : "0.00";
     setAttForm({
       date: targetDate,
       status: safeStatus,
-      check_in_time: isoToTimeInput(dayOrRecord?.check_in_at),
-      check_out_time: isoToTimeInput(dayOrRecord?.check_out_at),
+      check_in_time: existingCi || (isFull ? "09:00" : ""),
+      check_out_time: existingCo || (isFull ? "18:00" : ""),
       total_break_minutes:
-        dayOrRecord?.total_break_minutes !== undefined && dayOrRecord?.total_break_minutes !== null
+        dayOrRecord?.total_break_minutes !== undefined && dayOrRecord?.total_break_minutes !== null && (existingCi || existingCo)
           ? String(dayOrRecord.total_break_minutes)
-          : "",
+          : isFull
+          ? "60"
+          : "0",
       hours_worked: hrs,
+      leave_type: dayOrRecord?.leave_info?.leave_type || "casual",
+      leave_reason: dayOrRecord?.leave_info?.reason || "",
       note: dayOrRecord?.hr_override_note || dayOrRecord?.note || "Updated from Employee Detail View",
     });
     setAttEditOpen(true);
@@ -323,6 +388,16 @@ export default function EmployeeDetailModal({
   const handleSaveAttendance = async (e) => {
     e.preventDefault();
     if (!emp) return;
+    if (attForm.status === "on_leave") {
+      if (!attForm.leave_type) {
+        alert("Please select which Leave Type to deduct.");
+        return;
+      }
+      if (!attForm.leave_reason || attForm.leave_reason.trim().length < 3) {
+        alert("Please enter the Leave Purpose / Reason.");
+        return;
+      }
+    }
     setSavingAtt(true);
     try {
       const payload = {
@@ -332,10 +407,15 @@ export default function EmployeeDetailModal({
         hours_worked: attForm.hours_worked,
         note: attForm.note,
       };
-      if (attForm.check_in_time) payload.check_in_time = attForm.check_in_time;
-      if (attForm.check_out_time) payload.check_out_time = attForm.check_out_time;
-      if (attForm.total_break_minutes !== "" && attForm.total_break_minutes !== null) {
-        payload.total_break_minutes = Number(attForm.total_break_minutes);
+      if (attForm.status === "on_leave") {
+        payload.leave_type = attForm.leave_type;
+        payload.leave_reason = attForm.leave_reason.trim();
+      } else {
+        if (attForm.check_in_time) payload.check_in_time = attForm.check_in_time;
+        if (attForm.check_out_time) payload.check_out_time = attForm.check_out_time;
+        if (attForm.total_break_minutes !== "" && attForm.total_break_minutes !== null) {
+          payload.total_break_minutes = Number(attForm.total_break_minutes);
+        }
       }
       await hrMarkAttendance(token, payload);
       setAttEditOpen(false);
@@ -473,7 +553,7 @@ export default function EmployeeDetailModal({
                     <img
                       src={emp.avatar_url}
                       alt={emp.full_name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition"
+                      className="w-full h-full avatar-hq group-hover:scale-105 transition"
                     />
                   ) : (
                     (emp.full_name || "GB").slice(0, 2).toUpperCase()
@@ -950,7 +1030,7 @@ export default function EmployeeDetailModal({
                             onChange={(e) => setEditForm({ ...editForm, shift: e.target.value })}
                             className="w-full px-3 py-1.5 rounded-xl border border-slate-300 bg-white"
                           >
-                            <option value="regular">Regular (9 AM – 5 PM)</option>
+                            <option value="regular">Regular (9 AM – 6 PM)</option>
                             <option value="evening">Evening (5 PM – 1 AM)</option>
                             <option value="night">Night (1 AM – 9 AM)</option>
                           </select>
@@ -1228,24 +1308,70 @@ export default function EmployeeDetailModal({
                           <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Status</label>
                           <select
                             value={attForm.status}
-                            onChange={(e) => setAttForm({ ...attForm, status: e.target.value })}
+                            onChange={(e) =>
+                              setAttForm((prev) => applyAttendancePresetDetail(prev, e.target.value))
+                            }
                             className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
                           >
                             <option value="present">Full Day (Present)</option>
                             <option value="half_day">Half Day</option>
                             <option value="absent">Absent</option>
                             <option value="wfh">Work From Home</option>
-                            <option value="on_leave">On Leave</option>
+                            <option value="on_leave">On Leave (Deduct Leave)</option>
                             <option value="week_off">Week Off</option>
                             <option value="holiday">Holiday</option>
                           </select>
                         </div>
+                        {attForm.status === "on_leave" ? (
+                          <>
+                            <div className="sm:col-span-2">
+                              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Leave Type *</label>
+                              <select
+                                required
+                                value={attForm.leave_type || "casual"}
+                                onChange={(e) => setAttForm({ ...attForm, leave_type: e.target.value })}
+                                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-semibold"
+                              >
+                                <option value="casual">
+                                  Casual Leave ({balances?.casual?.remaining ?? 12}/{balances?.casual?.annual_limit ?? 12} left)
+                                </option>
+                                <option value="sick">
+                                  Sick Leave ({balances?.sick?.remaining ?? 12}/{balances?.sick?.annual_limit ?? 12} left)
+                                </option>
+                                <option value="emergency">
+                                  Emergency Leave ({balances?.emergency?.remaining ?? 10}/{balances?.emergency?.annual_limit ?? 10} left)
+                                </option>
+                                <option value="earned">Earned Leave</option>
+                                <option value="unpaid">Loss of Pay (Unpaid)</option>
+                              </select>
+                            </div>
+                            <div className="sm:col-span-2">
+                              <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Leave Purpose / Reason *</label>
+                              <input
+                                type="text"
+                                required
+                                value={attForm.leave_reason || ""}
+                                onChange={(e) => setAttForm({ ...attForm, leave_reason: e.target.value })}
+                                placeholder="e.g. Medical rest, family function..."
+                                className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
+                              />
+                            </div>
+                          </>
+                        ) : (
+                        <>
                         <div>
                           <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Check-In</label>
                           <input
                             type="time"
                             value={attForm.check_in_time || ""}
-                            onChange={(e) => setAttForm({ ...attForm, check_in_time: e.target.value })}
+                            onChange={(e) => {
+                              const ci = e.target.value;
+                              setAttForm((prev) => ({
+                                ...prev,
+                                check_in_time: ci,
+                                hours_worked: calcWorkingHoursDetail(ci, prev.check_out_time, prev.total_break_minutes),
+                              }));
+                            }}
                             className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
                           />
                         </div>
@@ -1254,7 +1380,14 @@ export default function EmployeeDetailModal({
                           <input
                             type="time"
                             value={attForm.check_out_time || ""}
-                            onChange={(e) => setAttForm({ ...attForm, check_out_time: e.target.value })}
+                            onChange={(e) => {
+                              const co = e.target.value;
+                              setAttForm((prev) => ({
+                                ...prev,
+                                check_out_time: co,
+                                hours_worked: calcWorkingHoursDetail(prev.check_in_time, co, prev.total_break_minutes),
+                              }));
+                            }}
                             className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
                           />
                         </div>
@@ -1265,13 +1398,20 @@ export default function EmployeeDetailModal({
                             min={0}
                             max={720}
                             value={attForm.total_break_minutes ?? ""}
-                            onChange={(e) => setAttForm({ ...attForm, total_break_minutes: e.target.value })}
-                            placeholder="e.g. 30"
+                            onChange={(e) => {
+                              const brk = e.target.value;
+                              setAttForm((prev) => ({
+                                ...prev,
+                                total_break_minutes: brk,
+                                hours_worked: calcWorkingHoursDetail(prev.check_in_time, prev.check_out_time, brk),
+                              }));
+                            }}
+                            placeholder="e.g. 60"
                             className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
                           />
                         </div>
                         <div>
-                          <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Hours</label>
+                          <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Working Hours</label>
                           <input
                             type="number"
                             step="0.25"
@@ -1281,7 +1421,21 @@ export default function EmployeeDetailModal({
                             className="w-full px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
                           />
                         </div>
+                        </>
+                        )}
                       </div>
+                      {attForm.status === "on_leave" && (
+                        <div className="px-3 py-2 rounded-xl bg-purple-50 border border-purple-200 text-purple-900 font-semibold text-[11px]">
+                          Marking On Leave automatically approves &amp; deducts 1 day from the selected Leave Balance and notifies {emp?.full_name}.
+                        </div>
+                      )}
+                      {(attForm.status === "present" || attForm.status === "wfh" || Number(attForm.hours_worked || 0) > 0) && (
+                        <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold text-[11px] flex flex-wrap items-center justify-between gap-2">
+                          <span>Working Hours: <strong>{Number(attForm.hours_worked || 0).toFixed(2)}h</strong></span>
+                          <span>Break Time: <strong>{(Number(attForm.total_break_minutes || 0) / 60).toFixed(2)}h</strong> ({attForm.total_break_minutes || 0}m)</span>
+                          <span>Total Shift: <strong>{(Number(attForm.hours_worked || 0) + Number(attForm.total_break_minutes || 0) / 60).toFixed(2)}h</strong></span>
+                        </div>
+                      )}
                       <div className="flex flex-wrap items-end gap-3">
                         <div className="flex-1 min-w-[200px]">
                           <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">HR / Override Note</label>
@@ -1585,6 +1739,66 @@ export default function EmployeeDetailModal({
                                   Reject
                                 </button>
                               </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Warnings Breakdown & Manager Removal */}
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 text-rose-600" /> Warnings Sent ({(data?.warnings || []).length})
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(data?.warning_type_summary || []).map((s) => (
+                          <span
+                            key={s.warning_type}
+                            className="px-2 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-bold"
+                          >
+                            {s.label}: <strong className="text-rose-600">{s.count}</strong>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    {(data?.warnings || []).length === 0 ? (
+                      <div className="text-slate-400">No discipline warnings on record for this employee.</div>
+                    ) : (
+                      <div className="space-y-2 max-h-52 overflow-y-auto">
+                        {(data.warnings || []).map((w) => (
+                          <div
+                            key={w.id}
+                            className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/50 flex items-center justify-between gap-2"
+                          >
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-extrabold uppercase">
+                                  {w.warning_type_label || w.warning_type}
+                                </span>
+                                <span className="font-mono text-[10px] text-slate-500">{w.date}</span>
+                                <span className="text-[10px] text-slate-400">by {w.issued_by}</span>
+                              </div>
+                              <div className="text-[11px] text-slate-700 dark:text-slate-200">{w.message}</div>
+                            </div>
+                            {perms.can_remove_warning && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!window.confirm(`Remove '${w.warning_type_label}' warning from ${w.date}?`)) return;
+                                  try {
+                                    await managerRemoveWarning(token, w.id, "Cleared by Manager");
+                                    await loadDetail(month);
+                                    onEmployeeUpdated?.();
+                                  } catch (err) {
+                                    alert(err.message || "Could not remove warning.");
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[10px] font-bold inline-flex items-center gap-1 shrink-0 transition"
+                              >
+                                <Trash2 className="w-3 h-3" /> Remove
+                              </button>
                             )}
                           </div>
                         ))}

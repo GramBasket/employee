@@ -293,7 +293,7 @@ export default function TicketsPage({ token, profile, lastWsEvent = null, onTick
                       }
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold"
                     >
-                      <option value="regular">Regular Shift (9:00 AM – 5:00 PM)</option>
+                      <option value="regular">Regular Shift (9:00 AM – 6:00 PM)</option>
                       <option value="evening">Evening Shift (5:00 PM – 1:00 AM)</option>
                       <option value="night">Night Shift (1:00 AM – 9:00 AM)</option>
                     </select>

@@ -98,40 +98,40 @@
     background-color: #ffffff !important;
     border-color: #cbd5e1 !important;
   }
+
+  /* High-quality lossless profile image rendering (preserves face framing and avoids distortion) */
+  .avatar-hq {
+    object-fit: cover;
+    object-position: center 20%;
+    image-rendering: auto;
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+  }
 }
 
 /* ============================================================================
    Complete Dark Theme Harmony across EVERY portal page, card, table, modal, badge
    ============================================================================ */
 
-/* White & Neutral Light Surfaces */
+/* White & Neutral Light Surfaces (covers opacity variants like /80, /90, /60) */
 html.dark .bg-white,
-html.dark .bg-white\/95,
-html.dark .bg-white\/90,
-html.dark .bg-white\/85,
-html.dark .bg-white\/80,
-html.dark .bg-white\/75,
-html.dark .bg-white\/60,
-html.dark .bg-white\/55,
-html.dark .bg-white\/50 {
-  background-color: rgba(15, 23, 42, 0.82) !important;
+html.dark [class*="bg-white/"] {
+  background-color: rgba(15, 23, 42, 0.84) !important;
   backdrop-filter: blur(16px);
 }
 
 html.dark .bg-slate-50,
-html.dark .bg-slate-50\/80,
-html.dark .bg-slate-50\/70,
-html.dark .bg-slate-50\/50 {
-  background-color: rgba(20, 30, 52, 0.72) !important;
+html.dark [class*="bg-slate-50/"] {
+  background-color: rgba(20, 30, 52, 0.76) !important;
 }
 
 html.dark .bg-slate-100,
-html.dark .bg-slate-100\/90 {
+html.dark [class*="bg-slate-100/"] {
   background-color: rgba(30, 41, 59, 0.88) !important;
 }
 
 html.dark .bg-slate-200,
-html.dark .bg-slate-200\/70 {
+html.dark [class*="bg-slate-200/"] {
   background-color: rgba(51, 65, 85, 0.85) !important;
 }
 
@@ -175,20 +175,17 @@ html.dark .text-slate-400 {
 
 /* Brand & Indigo Tinted Surfaces + Text */
 html.dark .bg-brand-50,
-html.dark .bg-brand-50\/70,
+html.dark [class*="bg-brand-50/"],
 html.dark .bg-indigo-50,
-html.dark .bg-indigo-50\/70,
-html.dark .bg-indigo-50\/60,
-html.dark .bg-indigo-50\/40,
-html.dark .bg-indigo-50\/30 {
-  background-color: rgba(79, 70, 229, 0.22) !important;
-  border-color: rgba(129, 140, 248, 0.34) !important;
+html.dark [class*="bg-indigo-50/"] {
+  background-color: rgba(67, 56, 202, 0.24) !important;
+  border-color: rgba(129, 140, 248, 0.38) !important;
 }
 
 html.dark .bg-brand-100,
 html.dark .bg-indigo-100 {
-  background-color: rgba(79, 70, 229, 0.3) !important;
-  border-color: rgba(129, 140, 248, 0.4) !important;
+  background-color: rgba(79, 70, 229, 0.32) !important;
+  border-color: rgba(129, 140, 248, 0.42) !important;
 }
 
 html.dark .border-brand-100,
@@ -197,7 +194,7 @@ html.dark .border-brand-200\/70,
 html.dark .border-indigo-100,
 html.dark .border-indigo-200,
 html.dark .border-indigo-200\/70 {
-  border-color: rgba(129, 140, 248, 0.35) !important;
+  border-color: rgba(129, 140, 248, 0.38) !important;
 }
 
 html.dark .text-brand-600,
@@ -217,19 +214,24 @@ html.dark .text-indigo-950 {
 
 /* Emerald / Teal Tinted Surfaces + Text */
 html.dark .bg-emerald-50,
-html.dark .bg-emerald-50\/50 {
-  background-color: rgba(16, 185, 129, 0.18) !important;
-  border-color: rgba(52, 211, 153, 0.32) !important;
+html.dark [class*="bg-emerald-50/"] {
+  background-color: rgba(16, 185, 129, 0.2) !important;
+  border-color: rgba(52, 211, 153, 0.36) !important;
 }
-html.dark .bg-teal-50 {
-  background-color: rgba(20, 184, 166, 0.18) !important;
-  border-color: rgba(45, 212, 191, 0.32) !important;
+html.dark .bg-emerald-100 {
+  background-color: rgba(16, 185, 129, 0.28) !important;
+  border-color: rgba(52, 211, 153, 0.42) !important;
+}
+html.dark .bg-teal-50,
+html.dark [class*="bg-teal-50/"] {
+  background-color: rgba(20, 184, 166, 0.2) !important;
+  border-color: rgba(45, 212, 191, 0.36) !important;
 }
 html.dark .border-emerald-200,
 html.dark .border-emerald-200\/70,
 html.dark .border-emerald-300,
 html.dark .border-teal-200 {
-  border-color: rgba(52, 211, 153, 0.34) !important;
+  border-color: rgba(52, 211, 153, 0.36) !important;
 }
 html.dark .text-emerald-600,
 html.dark .text-emerald-700,
@@ -238,25 +240,26 @@ html.dark .text-emerald-900,
 html.dark .text-emerald-950 {
   color: #6ee7b7 !important;
 }
-html.dark .text-teal-800 {
+html.dark .text-teal-700,
+html.dark .text-teal-800,
+html.dark .text-teal-900 {
   color: #5eead4 !important;
 }
 
 /* Amber Tinted Surfaces + Text */
 html.dark .bg-amber-50,
-html.dark .bg-amber-50\/80,
-html.dark .bg-amber-50\/70 {
-  background-color: rgba(245, 158, 11, 0.18) !important;
-  border-color: rgba(251, 191, 36, 0.34) !important;
+html.dark [class*="bg-amber-50/"] {
+  background-color: rgba(245, 158, 11, 0.2) !important;
+  border-color: rgba(251, 191, 36, 0.36) !important;
 }
 html.dark .bg-amber-100 {
-  background-color: rgba(245, 158, 11, 0.26) !important;
+  background-color: rgba(245, 158, 11, 0.28) !important;
   border-color: rgba(251, 191, 36, 0.42) !important;
 }
 html.dark .border-amber-200,
 html.dark .border-amber-200\/70,
 html.dark .border-amber-300 {
-  border-color: rgba(251, 191, 36, 0.34) !important;
+  border-color: rgba(251, 191, 36, 0.36) !important;
 }
 html.dark .text-amber-600,
 html.dark .text-amber-700,
@@ -268,17 +271,17 @@ html.dark .text-amber-950 {
 
 /* Rose / Red / Pink Tinted Surfaces + Text */
 html.dark .bg-rose-50,
-html.dark .bg-rose-50\/70 {
-  background-color: rgba(244, 63, 94, 0.18) !important;
-  border-color: rgba(251, 113, 133, 0.34) !important;
+html.dark [class*="bg-rose-50/"] {
+  background-color: rgba(244, 63, 94, 0.2) !important;
+  border-color: rgba(251, 113, 133, 0.38) !important;
 }
 html.dark .bg-rose-100 {
-  background-color: rgba(244, 63, 94, 0.26) !important;
+  background-color: rgba(244, 63, 94, 0.28) !important;
   border-color: rgba(251, 113, 133, 0.42) !important;
 }
 html.dark .border-rose-200,
 html.dark .border-rose-300 {
-  border-color: rgba(251, 113, 133, 0.34) !important;
+  border-color: rgba(251, 113, 133, 0.36) !important;
 }
 html.dark .text-rose-600,
 html.dark .text-rose-700,
@@ -290,28 +293,37 @@ html.dark .text-pink-700 {
 }
 
 /* Purple Tinted Surfaces + Text */
-html.dark .bg-purple-50 {
-  background-color: rgba(168, 85, 247, 0.18) !important;
-  border-color: rgba(192, 132, 252, 0.34) !important;
+html.dark .bg-purple-50,
+html.dark [class*="bg-purple-50/"] {
+  background-color: rgba(168, 85, 247, 0.2) !important;
+  border-color: rgba(192, 132, 252, 0.36) !important;
+}
+html.dark .bg-purple-100 {
+  background-color: rgba(168, 85, 247, 0.28) !important;
+  border-color: rgba(192, 132, 252, 0.42) !important;
 }
 html.dark .border-purple-200,
 html.dark .border-purple-200\/70 {
-  border-color: rgba(192, 132, 252, 0.34) !important;
+  border-color: rgba(192, 132, 252, 0.36) !important;
 }
 html.dark .text-purple-700,
 html.dark .text-purple-800,
 html.dark .text-purple-900 {
-  color: #d8b4fe !important;
+  color: #e9d5ff !important;
 }
 
 /* Sky Tinted Surfaces + Text */
 html.dark .bg-sky-50,
-html.dark .bg-sky-50\/70 {
-  background-color: rgba(14, 165, 233, 0.18) !important;
-  border-color: rgba(56, 189, 248, 0.34) !important;
+html.dark [class*="bg-sky-50/"] {
+  background-color: rgba(14, 165, 233, 0.2) !important;
+  border-color: rgba(56, 189, 248, 0.36) !important;
+}
+html.dark .bg-sky-100 {
+  background-color: rgba(14, 165, 233, 0.28) !important;
+  border-color: rgba(56, 189, 248, 0.42) !important;
 }
 html.dark .border-sky-200 {
-  border-color: rgba(56, 189, 248, 0.34) !important;
+  border-color: rgba(56, 189, 248, 0.36) !important;
 }
 html.dark .text-sky-600,
 html.dark .text-sky-700,
@@ -406,4 +418,60 @@ html.dark .hover\:text-slate-700:hover {
   .no-print {
     display: none !important;
   }
+}
+
+@keyframes gbtWaveRing {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.78;
+  }
+  70% {
+    transform: scale(1.28);
+    opacity: 0.12;
+  }
+  100% {
+    transform: scale(1.36);
+    opacity: 0;
+  }
+}
+
+.speaking-wave-ring {
+  animation: gbtWaveRing 1.35s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.speaking-wave-ring-delay {
+  animation: gbtWaveRing 1.35s cubic-bezier(0.22, 1, 0.36, 1) 0.55s infinite;
+}
+
+@keyframes gbtFadeSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes gbtFloatSlow {
+  0%, 100% {
+    transform: translateY(0px) translateX(0px);
+  }
+  50% {
+    transform: translateY(-8px) translateX(5px);
+  }
+}
+
+.profile-motion-card {
+  animation: gbtFadeSlideUp 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s ease, border-color 0.25s ease;
+}
+
+.profile-motion-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 20px 40px -16px rgba(79, 70, 229, 0.28);
+}
+
+.hero-svg-float {
+  animation: gbtFloatSlow 7s ease-in-out infinite;
 }

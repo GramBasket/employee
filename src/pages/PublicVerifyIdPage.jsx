@@ -112,7 +112,7 @@ export default function PublicVerifyIdPage({ code }) {
                       <img
                         src={record.avatar_url}
                         alt={record.full_name}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full avatar-hq"
                       />
                     ) : (
                       (record.full_name || "GB").slice(0, 2).toUpperCase()

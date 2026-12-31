@@ -87,6 +87,72 @@ const POSITIONS = [
   { value: "admin", label: "Super Admin" },
 ];
 
+function isoToHHMM(iso) {
+  if (!iso) return "";
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  } catch {
+    return "";
+  }
+}
+
+function calcWorkingHours(ciHHMM, coHHMM, brkMins) {
+  if (!ciHHMM || !coHHMM) return "0.00";
+  const [ih, im] = ciHHMM.split(":").map(Number);
+  const [oh, om] = coHHMM.split(":").map(Number);
+  if ([ih, im, oh, om].some((n) => Number.isNaN(n))) return "0.00";
+  let inMins = ih * 60 + im;
+  let outMins = oh * 60 + om;
+  if (outMins <= inMins) outMins += 24 * 60;
+  const netMins = Math.max(0, outMins - inMins - Number(brkMins || 0));
+  return (netMins / 60).toFixed(2);
+}
+
+function applyAttendanceStatusPreset(prev, nextStatus) {
+  if (nextStatus === "present" || nextStatus === "wfh") {
+    return {
+      ...prev,
+      status: nextStatus,
+      check_in_time: "09:00",
+      check_out_time: "18:00",
+      total_break_minutes: "60",
+      hours_worked: "8.00",
+    };
+  }
+  if (nextStatus === "half_day") {
+    return {
+      ...prev,
+      status: nextStatus,
+      check_in_time: "09:00",
+      check_out_time: "13:30",
+      total_break_minutes: "30",
+      hours_worked: "4.00",
+    };
+  }
+  if (nextStatus === "on_leave") {
+    return {
+      ...prev,
+      status: nextStatus,
+      check_in_time: "",
+      check_out_time: "",
+      total_break_minutes: "0",
+      hours_worked: "0.00",
+      leave_type: prev.leave_type || "casual",
+      leave_reason: prev.leave_reason || "",
+    };
+  }
+  return {
+    ...prev,
+    status: nextStatus,
+    check_in_time: "",
+    check_out_time: "",
+    total_break_minutes: "0",
+    hours_worked: "0.00",
+  };
+}
+
 export default function HRPanelPage({ token, currentProfile, activeSection = "onboarding", lastWsEvent = null }) {
   const [staff, setStaff] = useState([]);
   const [liveSummary, setLiveSummary] = useState(null);
@@ -116,11 +182,21 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
   const [loading, setLoading] = useState(true);
   const [searchQ, setSearchQ] = useState("");
   const [attDate, setAttDate] = useState(new Date().toISOString().slice(0, 10));
+  const [attFilter, setAttFilter] = useState("all");
 
   const [staffForm, setStaffForm] = useState({
     full_name: "",
     email: "",
+    personal_email: "",
     phone: "",
+    alternate_phone: "",
+    date_of_birth: "",
+    gender: "",
+    marital_status: "",
+    address: "",
+    emergency_contact: "",
+    blood_group: "",
+    skills: "",
     role: "employee",
     position: "employee",
     department: "Engineering",
@@ -135,6 +211,10 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
     manager_id: "",
     assigned_hod_id: "",
     assigned_hr_id: "",
+    bank_name: "",
+    bank_account_masked: "",
+    ifsc_code: "",
+    aadhaar_masked: "",
     pf_applicable: false,
     pf_number: "",
     esic_applicable: false,
@@ -153,7 +233,12 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
     employee_id: "",
     date: new Date().toISOString().slice(0, 10),
     status: "present",
+    check_in_time: "09:00",
+    check_out_time: "18:00",
+    total_break_minutes: "60",
     hours_worked: "8.00",
+    leave_type: "casual",
+    leave_reason: "",
     note: "Verified by HR",
   });
 
@@ -348,6 +433,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
         employeeCode: emp.employee_code,
         fullName: emp.full_name,
         email: emp.email,
+        personalEmail: emp.personal_email || emp.email,
         tempPassword: res.temp_password,
         emailStatus: res.onboarding_email_status || "sent",
         emailError: res.onboarding_email_error || "",
@@ -356,7 +442,16 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       setStaffForm({
         full_name: "",
         email: "",
+        personal_email: "",
         phone: "",
+        alternate_phone: "",
+        date_of_birth: "",
+        gender: "",
+        marital_status: "",
+        address: "",
+        emergency_contact: "",
+        blood_group: "",
+        skills: "",
         role: currentProfile?.is_superuser && activeSection === "admin_accounts" ? "hr" : "employee",
         position: "employee",
         department: "Engineering",
@@ -371,6 +466,10 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
         manager_id: "",
         assigned_hod_id: "",
         assigned_hr_id: "",
+        bank_name: "",
+        bank_account_masked: "",
+        ifsc_code: "",
+        aadhaar_masked: "",
         pf_applicable: false,
         pf_number: "",
         esic_applicable: false,
@@ -628,9 +727,35 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
   const handleMarkAttendance = async (e) => {
     e.preventDefault();
     try {
-      const rec = await hrMarkAttendance(token, markForm);
+      const payload = {
+        employee_id: markForm.employee_id,
+        date: markForm.date,
+        status: markForm.status,
+        hours_worked: markForm.hours_worked,
+        note: markForm.note,
+      };
+      if (markForm.status === "on_leave") {
+        if (!markForm.leave_type) {
+          alert("Please select which Leave Type to deduct.");
+          return;
+        }
+        if (!markForm.leave_reason || markForm.leave_reason.trim().length < 3) {
+          alert("Please enter the Leave Purpose / Reason.");
+          return;
+        }
+        payload.leave_type = markForm.leave_type;
+        payload.leave_reason = markForm.leave_reason.trim();
+      } else {
+        if (markForm.check_in_time) payload.check_in_time = markForm.check_in_time;
+        if (markForm.check_out_time) payload.check_out_time = markForm.check_out_time;
+        if (markForm.total_break_minutes !== "" && markForm.total_break_minutes !== null) {
+          payload.total_break_minutes = Number(markForm.total_break_minutes);
+        }
+      }
+      const rec = await hrMarkAttendance(token, payload);
       setRecords((prev) => [rec, ...prev.filter((r) => r.id !== rec.id)]);
       setMarkModal(false);
+      silentRefreshHrData();
     } catch (err) {
       alert(err.message);
     }
@@ -749,7 +874,10 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
           </div>
           <div className="text-emerald-800 flex flex-wrap items-center gap-3">
             <span>
-              Login: <strong>{createdBanner.email}</strong>
+              Official Login: <strong>{createdBanner.email}</strong>
+              {createdBanner.personalEmail && createdBanner.personalEmail !== createdBanner.email ? (
+                <> • Credentials Sent To: <strong>{createdBanner.personalEmail}</strong></>
+              ) : null}
             </span>
             <span className="inline-flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-emerald-300 font-mono font-bold text-slate-900">
               Temp Password: {createdBanner.tempPassword}
@@ -821,7 +949,18 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 />
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Official Email *</label>
+                <label className="block font-bold text-slate-700 mb-1">Personal Email (Receives Credentials) *</label>
+                <input
+                  type="email"
+                  required
+                  value={staffForm.personal_email}
+                  onChange={(e) => setStaffForm({ ...staffForm, personal_email: e.target.value })}
+                  placeholder="ravi.personal@gmail.com"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Official Email (Work Login) *</label>
                 <input
                   type="email"
                   required
@@ -832,13 +971,55 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 />
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Phone Number *</label>
+                <label className="block font-bold text-slate-700 mb-1">Mobile Number *</label>
                 <input
                   type="tel"
                   required
                   value={staffForm.phone}
                   onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
                   placeholder="9848012345"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Alternate Mobile</label>
+                <input
+                  type="tel"
+                  value={staffForm.alternate_phone}
+                  onChange={(e) => setStaffForm({ ...staffForm, alternate_phone: e.target.value })}
+                  placeholder="Secondary mobile"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Date of Birth</label>
+                <input
+                  type="date"
+                  value={staffForm.date_of_birth}
+                  onChange={(e) => setStaffForm({ ...staffForm, date_of_birth: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Gender</label>
+                <select
+                  value={staffForm.gender}
+                  onChange={(e) => setStaffForm({ ...staffForm, gender: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                >
+                  <option value="">Select</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Blood Group</label>
+                <input
+                  type="text"
+                  value={staffForm.blood_group}
+                  onChange={(e) => setStaffForm({ ...staffForm, blood_group: e.target.value })}
+                  placeholder="O+, A+, B+"
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
                 />
               </div>
@@ -998,7 +1179,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                   onChange={(e) => setStaffForm({ ...staffForm, shift: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
                 >
-                  <option value="day">Regular Shift (9:00 AM – 5:00 PM)</option>
+                  <option value="day">Regular Shift (9:00 AM – 6:00 PM)</option>
                   <option value="evening">Evening Shift (5:00 PM – 1:00 AM)</option>
                   <option value="night">Night Shift (1:00 AM – 9:00 AM)</option>
                 </select>
@@ -1037,6 +1218,74 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 <label className="block font-bold text-slate-700 mb-1">Employee ID Preview</label>
                 <div className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-mono font-bold text-brand-700">
                   {codePreview}
+                </div>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Key Skills / Tech Stack</label>
+                <input
+                  type="text"
+                  value={staffForm.skills}
+                  onChange={(e) => setStaffForm({ ...staffForm, skills: e.target.value })}
+                  placeholder="React, Python, Operations..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1">Present Address</label>
+                <input
+                  type="text"
+                  value={staffForm.address}
+                  onChange={(e) => setStaffForm({ ...staffForm, address: e.target.value })}
+                  placeholder="Street, City, State, PIN"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Bank Name</label>
+                <input
+                  type="text"
+                  value={staffForm.bank_name}
+                  onChange={(e) => setStaffForm({ ...staffForm, bank_name: e.target.value })}
+                  placeholder="HDFC / SBI"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Bank Account / IFSC</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={staffForm.bank_account_masked}
+                    onChange={(e) => setStaffForm({ ...staffForm, bank_account_masked: e.target.value })}
+                    placeholder="Account No."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={staffForm.ifsc_code}
+                    onChange={(e) => setStaffForm({ ...staffForm, ifsc_code: e.target.value.toUpperCase() })}
+                    placeholder="IFSC"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">PAN &amp; Aadhaar (Masked)</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={staffForm.pan_masked}
+                    onChange={(e) => setStaffForm({ ...staffForm, pan_masked: e.target.value.toUpperCase() })}
+                    placeholder="PAN"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={staffForm.aadhaar_masked}
+                    onChange={(e) => setStaffForm({ ...staffForm, aadhaar_masked: e.target.value })}
+                    placeholder="Aadhaar Last 4"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
+                  />
                 </div>
               </div>
             </div>
@@ -1272,7 +1521,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                           <img
                             src={emp.avatar_url}
                             alt={emp.full_name}
-                            className="w-12 h-12 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0 shadow-sm"
+                            className="w-12 h-12 rounded-2xl avatar-hq border border-slate-200 dark:border-slate-700 shrink-0 shadow-sm"
                           />
                         ) : (
                           <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-brand-600 to-indigo-600 text-white font-extrabold text-sm flex items-center justify-center shrink-0 shadow-sm">
@@ -1491,26 +1740,103 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
             </tbody>
           </table>
         </div>
-      ) : activeSection === "attendance" ? (
-        <div className="space-y-4">
+      ) : activeSection === "attendance" ? (() => {
+        const pendingOtCount = records.filter(
+          (r) => Number(r.overtime_candidate_hours || 0) > 0 && !r.overtime_approved
+        ).length;
+        const approvedOtHrs = records.reduce(
+          (sum, r) => sum + (r.overtime_approved ? Number(r.overtime_approved_hours || 0) : 0),
+          0
+        );
+        const pendingAttReqCount = attRequests.filter((r) => r.status === "pending").length;
+        const filteredRecords = records.filter((r) => {
+          if (attFilter === "pending_ot") {
+            return Number(r.overtime_candidate_hours || 0) > 0 && !r.overtime_approved;
+          }
+          if (attFilter === "approved_ot") {
+            return Boolean(r.overtime_approved && Number(r.overtime_approved_hours || 0) > 0);
+          }
+          if (attFilter === "issues") {
+            return r.is_late_checkin || ["half_day", "absent", "on_leave"].includes(r.status);
+          }
+          return true;
+        });
+
+        return (
+        <div className="space-y-5">
+          {/* Unified Attendance & OT KPI Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-card">
+              <div className="text-[10px] font-bold uppercase text-slate-400">Records ({attDate || "All"})</div>
+              <div className="text-xl font-extrabold text-slate-900 mt-0.5">{records.length}</div>
+            </div>
+            <div className="bg-white rounded-2xl border border-amber-200 p-3.5 shadow-card">
+              <div className="text-[10px] font-bold uppercase text-amber-700">Pending OT Approvals</div>
+              <div className="text-xl font-extrabold text-amber-700 mt-0.5">{pendingOtCount}</div>
+            </div>
+            <div className="bg-white rounded-2xl border border-emerald-200 p-3.5 shadow-card">
+              <div className="text-[10px] font-bold uppercase text-emerald-700">Approved OT Hours</div>
+              <div className="text-xl font-extrabold text-emerald-700 mt-0.5">{approvedOtHrs.toFixed(2)}h</div>
+            </div>
+            <div className="bg-white rounded-2xl border border-indigo-200 p-3.5 shadow-card">
+              <div className="text-[10px] font-bold uppercase text-indigo-700">Pending Late / Early / Reg</div>
+              <div className="text-xl font-extrabold text-indigo-700 mt-0.5">{pendingAttReqCount}</div>
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-bold text-slate-600">Date Filter:</label>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="text-xs font-bold text-slate-600">Date:</label>
               <input
                 type="date"
                 value={attDate}
                 onChange={(e) => setAttDate(e.target.value)}
                 className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs bg-white"
               />
+              {attDate && (
+                <button
+                  type="button"
+                  onClick={() => setAttDate("")}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                >
+                  All Dates
+                </button>
+              )}
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                {[
+                  { key: "all", label: `All (${records.length})` },
+                  { key: "pending_ot", label: `Pending OT (${pendingOtCount})` },
+                  { key: "approved_ot", label: "Approved OT" },
+                  { key: "issues", label: "Late / Half / Leave / Absent" },
+                ].map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setAttFilter(f.key)}
+                    className={`px-3 py-1.5 rounded-xl font-bold border transition ${
+                      attFilter === f.key
+                        ? "bg-brand-600 text-white border-brand-600"
+                        : "bg-white text-slate-700 border-slate-200 hover:border-brand-300"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
             </div>
             <button
               type="button"
               onClick={() => {
                 setMarkForm({
                   employee_id: String(staff[0]?.id || ""),
-                  date: attDate,
+                  date: attDate || new Date().toISOString().slice(0, 10),
                   status: "present",
+                  check_in_time: "09:00",
+                  check_out_time: "18:00",
+                  total_break_minutes: "60",
                   hours_worked: "8.00",
+                  leave_type: "casual",
+                  leave_reason: "",
                   note: "Marked by HR",
                 });
                 setMarkModal(true);
@@ -1530,12 +1856,19 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4">Check-In / Out</th>
                   <th className="py-3 px-4">Break</th>
-                  <th className="py-3 px-4">Hours</th>
-                  <th className="py-3 px-4 text-right">HR Edit</th>
+                  <th className="py-3 px-4">Hours &amp; OT</th>
+                  <th className="py-3 px-4 text-right">OT &amp; Attendance Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {records.map((r) => (
+                {filteredRecords.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-8 text-center text-slate-400">
+                      No attendance or OT records match the selected filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredRecords.map((r) => (
                   <tr key={r.id}>
                     <td className="py-3 px-4">
                       <div className="font-bold text-slate-900">{r.employee_name}</div>
@@ -1548,6 +1881,11 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                       <span className="uppercase font-bold text-brand-700">
                         {r.is_on_break ? "On Break" : r.status_label || r.status}
                       </span>
+                      {r.is_late_checkin && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 text-[9px] font-bold uppercase">
+                          Late
+                        </span>
+                      )}
                       {r.hr_overridden && (
                         <div className="text-[10px] text-amber-700 font-semibold">
                           HR Updated: {r.hr_override_note}
@@ -1597,11 +1935,19 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                       <button
                         type="button"
                         onClick={() => {
+                          const isFull = r.status === "present" || r.status === "wfh";
                           setMarkForm({
                             employee_id: String(r.employee),
                             date: r.date,
                             status: r.status,
-                            hours_worked: String(r.hours_worked || "8.00"),
+                            check_in_time: isoToHHMM(r.check_in_at) || (isFull ? "09:00" : ""),
+                            check_out_time: isoToHHMM(r.check_out_at) || (isFull ? "18:00" : ""),
+                            total_break_minutes: String(
+                              r.total_break_minutes ?? (isFull ? 60 : 0)
+                            ),
+                            hours_worked: String(r.hours_worked || (isFull ? "8.00" : "0.00")),
+                            leave_type: "casual",
+                            leave_reason: r.hr_override_note || "",
                             note: r.hr_override_note || "Updated by HR",
                           });
                           setMarkModal(true);
@@ -1612,7 +1958,84 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                       </button>
                     </td>
                   </tr>
-                ))}
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Unified Attendance Regularization, Late Check-In & Early Check-Out Approval Queue */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-card overflow-x-auto">
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+              <div className="font-extrabold text-sm text-slate-900">
+                Attendance, Late Check-In &amp; Early Check-Out Requests ({attRequests.length})
+              </div>
+              {pendingAttReqCount > 0 && (
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold uppercase">
+                  {pendingAttReqCount} Pending
+                </span>
+              )}
+            </div>
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[11px]">
+                  <th className="py-3 px-4">Employee</th>
+                  <th className="py-3 px-4">Date &amp; Request Type</th>
+                  <th className="py-3 px-4">Timings &amp; Reason</th>
+                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">HR Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {attRequests.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-6 text-center text-slate-400">
+                      No attendance, late check-in, or early check-out requests submitted.
+                    </td>
+                  </tr>
+                ) : (
+                  attRequests.map((r) => (
+                    <tr key={r.id}>
+                      <td className="py-3 px-4">
+                        <div className="font-bold text-slate-900">{r.employee_name}</div>
+                        <div className="text-[11px] text-slate-400">{r.employee_code}</div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="font-bold">{r.date}</div>
+                        <div className="text-[11px] uppercase font-bold text-brand-700">
+                          {r.request_type_label || r.request_type} • {r.requested_status}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="text-[11px] font-mono text-slate-600">
+                          {r.requested_check_in || "—"} to {r.requested_check_out || "—"}
+                        </div>
+                        <div className="text-slate-600">{r.reason}</div>
+                      </td>
+                      <td className="py-3 px-4 uppercase font-bold">{r.status}</td>
+                      <td className="py-3 px-4 text-right space-x-1">
+                        {r.status === "pending" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleAttRequestDecision(r, "approved")}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold"
+                            >
+                              Approve &amp; Update
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleAttRequestDecision(r, "rejected")}
+                              className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold"
+                            >
+                              Reject
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -1654,7 +2077,8 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
             </div>
           </div>
         </div>
-      ) : activeSection === "tickets" ? (
+        );
+      })() : activeSection === "tickets" ? (
         <div className="grid lg:grid-cols-12 gap-5 items-start text-xs">
           <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-card overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
@@ -1833,7 +2257,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                       <td className="py-3 px-4">
                         <div className="font-bold">{r.date}</div>
                         <div className="text-[11px] uppercase font-bold text-brand-700">
-                          {r.requested_status}
+                          {r.request_type_label || r.request_type} • {r.requested_status}
                         </div>
                       </td>
                       <td className="py-3 px-4">
@@ -1923,7 +2347,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                               <img
                                 src={pr.requested_avatar_url}
                                 alt="Requested Avatar"
-                                className="w-full h-full object-cover"
+                                className="w-full h-full avatar-hq"
                               />
                             </a>
                           )}
@@ -2124,11 +2548,14 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 <label className="block font-bold text-slate-700 mb-1">Attendance Status *</label>
                 <select
                   value={markForm.status}
-                  onChange={(e) => setMarkForm({ ...markForm, status: e.target.value })}
+                  onChange={(e) =>
+                    setMarkForm((prev) => applyAttendanceStatusPreset(prev, e.target.value))
+                  }
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
                 >
                   <option value="present">Full Day (Present)</option>
                   <option value="half_day">Half Day</option>
+                  <option value="on_leave">On Leave (Deduct Leave)</option>
                   <option value="absent">Absent</option>
                   <option value="wfh">Work From Home</option>
                   <option value="week_off">Week Off</option>
@@ -2136,9 +2563,105 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 </select>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            {markForm.status === "on_leave" ? (
+              <div className="p-3.5 rounded-xl bg-purple-50 border border-purple-200 space-y-3">
+                <div className="text-[11px] font-bold text-purple-900">
+                  Marking On Leave automatically approves &amp; deducts 1 day from the selected Leave Balance and notifies the employee.
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Leave Type *</label>
+                  <select
+                    required
+                    value={markForm.leave_type || "casual"}
+                    onChange={(e) => setMarkForm({ ...markForm, leave_type: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                  >
+                    <option value="casual">Casual Leave (12/yr)</option>
+                    <option value="sick">Sick Leave (12/yr)</option>
+                    <option value="emergency">Emergency Leave (10/yr)</option>
+                    <option value="earned">Earned Leave</option>
+                    <option value="unpaid">Loss of Pay (Unpaid)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Leave Purpose / Reason *</label>
+                  <textarea
+                    rows={2}
+                    required
+                    value={markForm.leave_reason || ""}
+                    onChange={(e) => setMarkForm({ ...markForm, leave_reason: e.target.value })}
+                    placeholder="Enter reason / purpose for this leave..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                  />
+                </div>
+              </div>
+            ) : (
+            <>
+            <div className="grid grid-cols-3 gap-2.5">
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Hours Worked</label>
+                <label className="block font-bold text-slate-700 mb-1">Check-In</label>
+                <input
+                  type="time"
+                  value={markForm.check_in_time || ""}
+                  onChange={(e) => {
+                    const ci = e.target.value;
+                    setMarkForm((prev) => ({
+                      ...prev,
+                      check_in_time: ci,
+                      hours_worked: calcWorkingHours(ci, prev.check_out_time, prev.total_break_minutes),
+                    }));
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Check-Out</label>
+                <input
+                  type="time"
+                  value={markForm.check_out_time || ""}
+                  onChange={(e) => {
+                    const co = e.target.value;
+                    setMarkForm((prev) => ({
+                      ...prev,
+                      check_out_time: co,
+                      hours_worked: calcWorkingHours(prev.check_in_time, co, prev.total_break_minutes),
+                    }));
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Break (mins)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={720}
+                  value={markForm.total_break_minutes ?? "60"}
+                  onChange={(e) => {
+                    const brk = e.target.value;
+                    setMarkForm((prev) => ({
+                      ...prev,
+                      total_break_minutes: brk,
+                      hours_worked: calcWorkingHours(prev.check_in_time, prev.check_out_time, brk),
+                    }));
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl border border-slate-300"
+                />
+              </div>
+            </div>
+            {(markForm.status === "present" || markForm.status === "wfh" || Number(markForm.hours_worked || 0) > 0) && (
+              <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold text-[11px] flex flex-wrap items-center justify-between gap-2">
+                <span>Working Hours: <strong>{Number(markForm.hours_worked || 0).toFixed(2)}h</strong></span>
+                <span>Break Time: <strong>{(Number(markForm.total_break_minutes || 0) / 60).toFixed(2)}h</strong> ({markForm.total_break_minutes || 0}m)</span>
+                <span>Total Shift: <strong>{(Number(markForm.hours_worked || 0) + Number(markForm.total_break_minutes || 0) / 60).toFixed(2)}h</strong></span>
+              </div>
+            )}
+            </>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              {markForm.status !== "on_leave" && (
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Working Hours</label>
                 <input
                   type="number"
                   step="0.25"
@@ -2147,7 +2670,8 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
                 />
               </div>
-              <div>
+              )}
+              <div className={markForm.status === "on_leave" ? "col-span-2" : ""}>
                 <label className="block font-bold text-slate-700 mb-1">HR Note</label>
                 <input
                   type="text"
@@ -2292,7 +2816,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 onChange={(e) => setShiftModalForm({ ...shiftModalForm, shift: e.target.value })}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
               >
-                <option value="regular">Regular Shift (9:00 AM – 5:00 PM)</option>
+                <option value="regular">Regular Shift (9:00 AM – 6:00 PM)</option>
                 <option value="evening">Evening Shift (5:00 PM – 1:00 AM)</option>
                 <option value="night">Night Shift (1:00 AM – 9:00 AM)</option>
               </select>
@@ -2308,7 +2832,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                   className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
                 >
                   <option value="">No Scheduled Shift</option>
-                  <option value="regular">Regular (9am–5pm)</option>
+                  <option value="regular">Regular (9am–6pm)</option>
                   <option value="evening">Evening (5pm–1am)</option>
                   <option value="night">Night (1am–9am)</option>
                 </select>

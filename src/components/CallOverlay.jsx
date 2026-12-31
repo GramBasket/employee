@@ -1,15 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
+  Award,
   BellRing,
   Captions,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Crown,
   ExternalLink,
+  Flame,
   Hand,
   Headphones,
+  Heart,
   Link2,
   Lock,
   Maximize,
@@ -30,6 +35,7 @@ import {
   Shield,
   Smile,
   Sparkles,
+  ThumbsUp,
   Unlock,
   UserMinus,
   UserPlus,
@@ -81,7 +87,23 @@ const RTC_CONFIG = {
 
 const MAX_FULL_MESH_VIDEO_PEERS = 8;
 const TILES_PER_PAGE = 9;
-const REACTION_EMOJIS = ["💖", "👍", "🎉", "👏", "😂", "😮", "🔥"];
+const REACTION_ITEMS = [
+  { id: "thumbs_up", label: "Approve", Icon: ThumbsUp, cls: "text-sky-400" },
+  { id: "heart", label: "Support", Icon: Heart, cls: "text-rose-400" },
+  { id: "award", label: "Great Work", Icon: Award, cls: "text-amber-400" },
+  { id: "spark", label: "Insightful", Icon: Sparkles, cls: "text-indigo-400" },
+  { id: "agree", label: "Confirmed", Icon: CheckCircle2, cls: "text-emerald-400" },
+  { id: "focus", label: "Highlight", Icon: Flame, cls: "text-orange-400" },
+];
+
+function ReactionGlyph({ code, className = "w-4 h-4" }) {
+  const found = REACTION_ITEMS.find((r) => r.id === code || r.label === code);
+  if (found) {
+    const Icon = found.Icon;
+    return <Icon className={`${className} ${found.cls}`} />;
+  }
+  return <Sparkles className={`${className} text-indigo-300`} />;
+}
 
 const BG_EFFECTS = [
   { id: "none", label: "None" },
@@ -165,27 +187,34 @@ function useAudioLevel(stream, enabled = true) {
 function ParticipantAvatar({ avatarUrl = "", name = "GB", sizeCls = "w-20 h-20 text-2xl", speaking = false }) {
   const [imgErr, setImgErr] = useState(false);
   const initials = name.replace(/^You\s*\(/, "").trim().slice(0, 2).toUpperCase() || "GB";
-  if (avatarUrl && !imgErr) {
-    return (
-      <img
-        src={avatarUrl}
-        alt={name}
-        onError={() => setImgErr(true)}
-        className={`${sizeCls} rounded-full object-cover shadow-lg border-2 ${
-          speaking ? "border-emerald-400 scale-105" : "border-white/25"
-        } transition-transform`}
-      />
-    );
-  }
   return (
-    <div
-      className={`${sizeCls} rounded-full flex items-center justify-center font-extrabold text-white shadow-lg transition-transform ${
-        speaking
-          ? "bg-gradient-to-br from-emerald-500 to-teal-600 scale-105"
-          : "bg-gradient-to-br from-brand-600 to-indigo-700"
-      }`}
-    >
-      {initials}
+    <div className="relative inline-flex items-center justify-center">
+      {speaking && (
+        <>
+          <span className="speaking-wave-ring absolute -inset-2 rounded-full border-2 border-emerald-400/80 pointer-events-none" />
+          <span className="speaking-wave-ring-delay absolute -inset-3.5 rounded-full border-2 border-teal-400/55 pointer-events-none" />
+        </>
+      )}
+      {avatarUrl && !imgErr ? (
+        <img
+          src={avatarUrl}
+          alt={name}
+          onError={() => setImgErr(true)}
+          className={`${sizeCls} rounded-full avatar-hq shadow-lg border-2 relative z-10 ${
+            speaking ? "border-emerald-400 scale-[1.03]" : "border-white/25"
+          } transition-transform duration-150`}
+        />
+      ) : (
+        <div
+          className={`${sizeCls} rounded-full flex items-center justify-center font-extrabold text-white shadow-lg relative z-10 transition-transform duration-150 ${
+            speaking
+              ? "bg-gradient-to-br from-emerald-500 to-teal-600 scale-[1.03] ring-2 ring-emerald-300"
+              : "bg-gradient-to-br from-brand-600 to-indigo-700"
+          }`}
+        >
+          {initials}
+        </div>
+      )}
     </div>
   );
 }
@@ -235,15 +264,20 @@ function VoiceParticipantCard({
   stream,
   trackVer = 0,
   label,
+  employeeCode = "",
   positionLabel = "",
   avatarUrl = "",
   muted = false,
   peerMicOff = false,
+  handRaised = false,
+  isPresenting = false,
   isHost = false,
+  compact = false,
   speakerId = "",
   holdActive = false,
   canModerate = false,
   onMutePeer,
+  onLowerHand,
   onRemovePeer,
 }) {
   const level = useAudioLevel(stream, !peerMicOff);
@@ -251,65 +285,116 @@ function VoiceParticipantCard({
 
   return (
     <div
-      className={`relative rounded-3xl p-5 sm:p-6 bg-slate-900/90 border transition-all duration-200 flex flex-col items-center justify-center gap-3 text-center ${
+      className={`relative rounded-2xl bg-slate-900/95 border transition-all duration-200 flex flex-col justify-between overflow-hidden ${
+        compact ? "p-3 min-h-[148px]" : "p-4 sm:p-5 min-h-[215px]"
+      } ${
         speaking
-          ? "border-emerald-400 ring-4 ring-emerald-500/35 shadow-xl shadow-emerald-950/50 scale-[1.01]"
+          ? "border-emerald-400 ring-2 ring-emerald-500/40 shadow-xl shadow-emerald-950/50"
+          : isPresenting
+          ? "border-indigo-400 ring-2 ring-indigo-500/35"
           : "border-slate-700/80"
       }`}
     >
       {!muted && stream && (
         <RemoteAudioSink stream={stream} speakerId={speakerId} muted={holdActive} trackVer={trackVer} />
       )}
-      <div className="relative">
-        {speaking && (
-          <span className="absolute -inset-2 rounded-full border-2 border-emerald-400/70 animate-ping pointer-events-none" />
-        )}
-        <ParticipantAvatar avatarUrl={avatarUrl} name={label} sizeCls="w-20 h-20 text-2xl" speaking={speaking} />
-        <span
-          className={`absolute -bottom-1 -right-1 w-7 h-7 rounded-full border-2 border-slate-900 flex items-center justify-center ${
-            peerMicOff ? "bg-rose-600 text-white" : "bg-emerald-600 text-white"
-          }`}
-        >
-          {peerMicOff ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-        </span>
-      </div>
 
-      <div className="space-y-1 max-w-full">
-        <div className="font-extrabold text-sm text-white flex items-center justify-center gap-2 flex-wrap">
-          <span className="truncate">{label}</span>
+      {/* Top Row: Top-Left Host/Presenting + Top-Right Raise Hand */}
+      <div className="flex items-start justify-between gap-2 z-10 min-h-[24px]">
+        <div className="flex items-center gap-1.5 flex-wrap">
           {isHost && (
-            <span className="px-1.5 py-0.5 rounded bg-indigo-500/30 border border-indigo-400/50 text-[9px] text-indigo-200 uppercase">
-              Host
+            <span className="px-2 py-0.5 rounded-full bg-indigo-500/25 border border-indigo-400/40 text-[10px] font-bold text-indigo-200 inline-flex items-center gap-1">
+              <Crown className="w-3 h-3 text-amber-300" /> Host
+            </span>
+          )}
+          {isPresenting && (
+            <span className="px-2 py-0.5 rounded-full bg-emerald-600/85 text-white text-[10px] font-bold inline-flex items-center gap-1">
+              <MonitorUp className="w-3 h-3" /> Presenting
             </span>
           )}
         </div>
-        {positionLabel && (
-          <div className="text-[11px] font-semibold text-indigo-300 truncate">{positionLabel}</div>
-        )}
-        <div className="text-[11px] text-slate-400 flex items-center justify-center gap-1.5">
-          <SpeakingEqualizer active={speaking} />
-          <span>{peerMicOff ? "Muted" : speaking ? "Speaking..." : stream ? "Connected" : "In Call"}</span>
+
+        <div className="flex items-center gap-1">
+          {handRaised && (
+            <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 font-extrabold text-[10px] inline-flex items-center gap-1 shadow">
+              <Hand className="w-3 h-3" /> Hand Raised
+            </span>
+          )}
         </div>
       </div>
 
-      {canModerate && !muted && (
-        <div className="flex items-center gap-1.5 pt-1">
-          <button
-            type="button"
-            onClick={onMutePeer}
-            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-slate-200"
-          >
-            Mute
-          </button>
-          <button
-            type="button"
-            onClick={onRemovePeer}
-            className="px-2.5 py-1 rounded-lg bg-rose-900/60 hover:bg-rose-700 text-[10px] font-bold text-rose-100"
-          >
-            Remove
-          </button>
+      {/* Middle: Profile Pic with Animated Speaking Wave Ring */}
+      <div className="flex flex-col items-center justify-center my-2 z-10">
+        <ParticipantAvatar
+          avatarUrl={avatarUrl}
+          name={label}
+          sizeCls={compact ? "w-14 h-14 text-base" : "w-20 h-20 text-2xl"}
+          speaking={speaking}
+        />
+        <div className="mt-2 text-[10px] font-semibold text-slate-400 flex items-center gap-1.5">
+          <SpeakingEqualizer active={speaking} />
+          <span className={speaking ? "text-emerald-300 font-bold" : ""}>
+            {peerMicOff ? "Muted" : speaking ? "Speaking" : stream ? "Live Audio" : "Connected"}
+          </span>
         </div>
-      )}
+      </div>
+
+      {/* Bottom Row: Left = Name / ID / Designation, Right = Mic & Host Actions */}
+      <div className="flex items-end justify-between gap-2 pt-2 border-t border-white/10 z-10">
+        <div className="min-w-0 text-left">
+          <div className="font-extrabold text-xs sm:text-sm text-white truncate">{label}</div>
+          <div className="text-[10px] text-slate-300 font-semibold truncate">
+            {employeeCode ? <span className="font-mono text-indigo-300">{employeeCode}</span> : null}
+            {employeeCode && positionLabel ? " • " : ""}
+            {positionLabel || "Team Member"}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {canModerate && !muted && (
+            <>
+              <button
+                type="button"
+                onClick={onMutePeer}
+                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-slate-200"
+                title="Mute participant"
+              >
+                Mute
+              </button>
+              {handRaised && onLowerHand && (
+                <button
+                  type="button"
+                  onClick={onLowerHand}
+                  className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-[10px] font-bold text-amber-200"
+                  title="Lower hand"
+                >
+                  Lower
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onRemovePeer}
+                className="px-2 py-1 rounded-lg bg-rose-900/70 hover:bg-rose-700 text-[10px] font-bold text-rose-100"
+                title="Remove from call"
+              >
+                Remove
+              </button>
+            </>
+          )}
+          <span
+            className={`w-7 h-7 rounded-full flex items-center justify-center border ${
+              peerMicOff
+                ? "bg-rose-600/90 border-rose-400/50 text-white"
+                : speaking
+                ? "bg-emerald-500 border-emerald-300 text-white"
+                : "bg-slate-800 border-white/15 text-slate-200"
+            }`}
+            title={peerMicOff ? "Microphone Muted" : "Microphone Active"}
+          >
+            {peerMicOff ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+          </span>
+        </div>
+      </div>
     </div>
   );
 }
@@ -318,6 +403,7 @@ function VideoTile({
   stream,
   trackVer = 0,
   label,
+  employeeCode = "",
   positionLabel = "",
   avatarUrl = "",
   muted = false,
@@ -360,16 +446,16 @@ function VideoTile({
     <div
       className={`relative rounded-2xl overflow-hidden bg-slate-900 border transition-all duration-200 ${
         speaking
-          ? "border-emerald-400 ring-4 ring-emerald-500/35"
+          ? "border-emerald-400 ring-2 ring-emerald-500/40"
           : pinned || isPresenting
           ? "border-indigo-400 ring-2 ring-indigo-500/40"
           : "border-slate-700/90"
       } ${
         featured
-          ? "w-full h-full min-h-[260px] sm:min-h-[380px]"
+          ? "w-full h-full min-h-[280px] sm:min-h-[420px]"
           : compact
-          ? "w-full h-full aspect-video"
-          : "aspect-video"
+          ? "w-full aspect-video min-h-[140px]"
+          : "aspect-video min-h-[200px]"
       } flex items-center justify-center group`}
     >
       {stream && (
@@ -390,45 +476,41 @@ function VideoTile({
         />
       )}
       {!hasLiveVideo && (
-        <div className="flex flex-col items-center gap-2 z-10 px-3 text-center">
+        <div className="flex flex-col items-center justify-center gap-2 z-10 px-3 text-center">
           <ParticipantAvatar
             avatarUrl={avatarUrl}
             name={label}
-            sizeCls={compact ? "w-11 h-11 text-sm" : "w-16 h-16 sm:w-20 sm:h-20 text-xl"}
+            sizeCls={compact ? "w-12 h-12 text-sm" : "w-16 h-16 sm:w-20 sm:h-20 text-xl"}
             speaking={speaking}
           />
-          {!compact && positionLabel && (
-            <span className="text-[11px] font-semibold text-indigo-300 truncate max-w-[200px]">
-              {positionLabel}
-            </span>
-          )}
           <span className="text-[10px] text-slate-400 font-semibold">
-            {stream ? "Camera Off" : "Waiting / Listener"}
+            {speaking ? "Speaking" : stream ? "Camera Off" : "Waiting"}
           </span>
         </div>
       )}
 
-      <div className="absolute top-2 right-2 flex items-center gap-1.5 z-10">
-        {isPresenting && (
-          <span className="px-2 py-0.5 rounded-lg bg-emerald-600/95 text-white font-extrabold text-[10px] shadow">
-            Presenting
+      {/* Top-Left: Host / Presenting badge */}
+      <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 z-10">
+        {isHost && !isPresenting && (
+          <span className="px-2 py-0.5 rounded-full bg-slate-950/75 border border-indigo-400/40 text-indigo-200 text-[10px] font-bold inline-flex items-center gap-1">
+            <Crown className="w-3 h-3 text-amber-300" /> Host
           </span>
         )}
+        {isPresenting && (
+          <span className="px-2.5 py-0.5 rounded-full bg-emerald-600/95 text-white font-extrabold text-[10px] inline-flex items-center gap-1 shadow">
+            <MonitorUp className="w-3 h-3" /> Screen Share
+          </span>
+        )}
+      </div>
+
+      {/* Top-Right: Raise Hand + Pin */}
+      <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 z-10">
         {handRaised && (
-          <span className="px-2 py-0.5 rounded-lg bg-amber-400 text-slate-950 font-extrabold text-[10px] inline-flex items-center gap-1 shadow">
+          <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 font-extrabold text-[10px] inline-flex items-center gap-1 shadow">
             <Hand className="w-3 h-3" /> Raised
           </span>
         )}
-        {peerMicOff ? (
-          <span className="p-1.5 rounded-lg bg-rose-600/90 text-white" title="Muted">
-            <MicOff className="w-3 h-3" />
-          </span>
-        ) : (
-          <span className="px-2 py-1 rounded-lg bg-slate-950/75 flex items-center">
-            <SpeakingEqualizer active={speaking} />
-          </span>
-        )}
-        {onPin && !compact && (
+        {onPin && (
           <button
             type="button"
             onClick={onPin}
@@ -440,22 +522,41 @@ function VideoTile({
         )}
       </div>
 
+      {/* Bottom Bar: Left = Name, Employee ID & Designation | Right = Mic Status */}
       <div className="absolute bottom-2 left-2 right-2 flex items-end justify-between gap-2 pointer-events-none z-10">
-        <div className="px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-sm text-white max-w-[92%]">
-          <div className="text-[11px] font-bold flex items-center gap-1.5 truncate">
-            {avatarUrl && hasLiveVideo && (
-              <img src={avatarUrl} alt="" className="w-4 h-4 rounded-full object-cover shrink-0" />
+        <div className="px-2.5 py-1.5 rounded-xl bg-slate-950/80 backdrop-blur-sm text-white max-w-[78%] border border-white/10">
+          <div className="text-[11px] font-extrabold flex items-center gap-1.5 truncate">
+            {avatarUrl && hasLiveVideo && !isPresenting && (
+              <img src={avatarUrl} alt="" className="w-4 h-4 rounded-full avatar-hq shrink-0" />
             )}
             <span className="truncate">{label}</span>
-            {isHost && (
-              <span className="px-1 py-0.2 rounded bg-indigo-500/40 text-[9px] text-indigo-200 uppercase shrink-0">
-                Host
-              </span>
-            )}
           </div>
-          {!compact && positionLabel && (
-            <div className="text-[9px] text-indigo-200/90 font-semibold truncate">{positionLabel}</div>
+          {!compact && (employeeCode || positionLabel) && (
+            <div className="text-[9px] text-indigo-200/95 font-semibold truncate">
+              {employeeCode ? <span className="font-mono text-emerald-300">{employeeCode}</span> : null}
+              {employeeCode && positionLabel ? " • " : ""}
+              {positionLabel}
+            </div>
           )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {!peerMicOff && (
+            <span className="px-2 py-1.5 rounded-xl bg-slate-950/80 backdrop-blur-sm flex items-center border border-white/10">
+              <SpeakingEqualizer active={speaking} />
+            </span>
+          )}
+          <span
+            className={`w-7 h-7 rounded-xl flex items-center justify-center border shadow ${
+              peerMicOff
+                ? "bg-rose-600/95 border-rose-400/50 text-white"
+                : speaking
+                ? "bg-emerald-600 border-emerald-300 text-white"
+                : "bg-slate-950/80 border-white/15 text-white"
+            }`}
+          >
+            {peerMicOff ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+          </span>
         </div>
       </div>
     </div>
@@ -510,11 +611,18 @@ export default function CallOverlay({
   const [callElapsedSecs, setCallElapsedSecs] = useState(0);
   const [gridPage, setGridPage] = useState(0);
   const [peopleSearch, setPeopleSearch] = useState("");
+  const [incMicOn, setIncMicOn] = useState(true);
+  const [incCamOn, setIncCamOn] = useState(true);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [currentHostId, setCurrentHostId] = useState(activeCall?.initiator || null);
 
   const rawCamStreamRef = useRef(null);
   const localStreamRef = useRef(null);
   const canvasStopRef = useRef(null);
   const screenStreamRef = useRef(null);
+  const screenSharingRef = useRef(false);
+  const screenSendersRef = useRef({});
+  const remoteScreenMetaRef = useRef({});
   const peersRef = useRef({});
   const pendingIceRef = useRef({});
   const makingOfferRef = useRef({});
@@ -525,8 +633,19 @@ export default function CallOverlay({
 
   const myId = profile?.id;
   const isVoiceOnly = activeCall?.call_type === "audio";
-  const isHost = Boolean(activeCall && activeCall.initiator === myId);
+  const isHost = Boolean(activeCall && myId && (currentHostId || activeCall.initiator) === myId);
   const localAudioLevel = useAudioLevel(localStreamState, micOn);
+
+  useEffect(() => {
+    setCurrentHostId(activeCall?.initiator || null);
+  }, [activeCall?.call_id, activeCall?.initiator]);
+
+  useEffect(() => {
+    if (incomingCall) {
+      setIncMicOn(true);
+      setIncCamOn(incomingCall.call_type === "video");
+    }
+  }, [incomingCall?.call_id]);
 
   const refreshDevices = async () => {
     try {
@@ -565,10 +684,14 @@ export default function CallOverlay({
     peersRef.current = {};
     pendingIceRef.current = {};
     makingOfferRef.current = {};
+    screenSendersRef.current = {};
+    remoteScreenMetaRef.current = {};
+    screenSharingRef.current = false;
     localReadyRef.current = false;
     setRemotePeers({});
     setRosterMap({});
     setInvitedList([]);
+    setLeaveConfirmOpen(false);
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
@@ -903,7 +1026,7 @@ export default function CallOverlay({
       makingOfferRef.current[peerId] = true;
       const offer = await pc.createOffer({
         offerToReceiveAudio: true,
-        offerToReceiveVideo: !isVoiceOnly,
+        offerToReceiveVideo: true,
       });
       if (pc.signalingState !== "stable") return;
       await pc.setLocalDescription(offer);
@@ -942,6 +1065,12 @@ export default function CallOverlay({
         pc.addTransceiver("video", { direction: "sendrecv" });
       }
     }
+    if (screenSharingRef.current && screenStreamRef.current) {
+      const scrTrack = screenStreamRef.current.getVideoTracks()[0];
+      if (scrTrack) {
+        screenSendersRef.current[peerId] = pc.addTrack(scrTrack, screenStreamRef.current);
+      }
+    }
 
     pc.onicecandidate = (evt) => {
       if (evt.candidate && activeCall?.call_id) {
@@ -966,24 +1095,57 @@ export default function CallOverlay({
     pc.ontrack = (evt) => {
       const incoming = evt.streams?.[0] || new MediaStream([evt.track]);
       const bumpPeer = () => {
-        const cloned = new MediaStream(incoming.getTracks());
+        const sMeta = remoteScreenMetaRef.current[peerId] || {};
+        const trackIsScreen =
+          evt.track?.kind === "video" &&
+          ((sMeta.screenTrackId && sMeta.screenTrackId === evt.track.id) ||
+            (sMeta.screenStreamId && incoming.id === sMeta.screenStreamId) ||
+            Boolean(pc._camVideoTrackId && pc._camVideoTrackId !== evt.track.id && sMeta.active));
+
+        if (trackIsScreen) {
+          pc._screenStreamObj = incoming;
+        } else {
+          if (evt.track?.kind === "video") {
+            pc._camVideoTrackId = evt.track.id;
+          }
+          if (!pc._camStreamObj) {
+            pc._camStreamObj = new MediaStream();
+          }
+          incoming.getTracks().forEach((tr) => {
+            if (!pc._camStreamObj.getTracks().some((x) => x.id === tr.id)) {
+              pc._camStreamObj.addTrack(tr);
+            }
+          });
+        }
+        const camClone = pc._camStreamObj ? new MediaStream(pc._camStreamObj.getTracks()) : null;
+        const scrClone =
+          pc._screenStreamObj && pc._screenStreamObj.getTracks().some((t) => t.readyState === "live")
+            ? new MediaStream(pc._screenStreamObj.getTracks())
+            : null;
         setRemotePeers((prev) => ({
           ...prev,
           [peerId]: {
-            stream: cloned,
+            ...(prev[peerId] || {}),
+            stream: camClone,
+            screenStream: scrClone,
             trackVer: (prev[peerId]?.trackVer || 0) + 1,
             name: prev[peerId]?.name || rosterMap[peerId]?.full_name || peerName,
             micOn: prev[peerId]?.micOn ?? true,
             camOn: prev[peerId]?.camOn ?? true,
             handRaised: prev[peerId]?.handRaised ?? false,
-            screenSharing: prev[peerId]?.screenSharing ?? false,
+            screenSharing: prev[peerId]?.screenSharing ?? Boolean(scrClone),
           },
         }));
       };
       bumpPeer();
       if (evt.track) {
         evt.track.onunmute = bumpPeer;
-        evt.track.onended = bumpPeer;
+        evt.track.onended = () => {
+          if (pc._screenStreamObj && evt.streams?.[0]?.id === pc._screenStreamObj.id) {
+            pc._screenStreamObj = null;
+          }
+          bumpPeer();
+        };
       }
     };
 
@@ -1082,6 +1244,9 @@ export default function CallOverlay({
     }
 
     if (ev.call?.call_id === activeCall.call_id) {
+      if (ev.call?.initiator) {
+        setCurrentHostId(ev.call.initiator);
+      }
       ingestCallRoster(ev.call);
       if (ev.event === "call.removed") {
         cleanupMedia();
@@ -1148,6 +1313,11 @@ export default function CallOverlay({
         broadcastMediaState({ micOn: false });
         setHostNotice(`Host (${ev.host_name || "Host"}) muted your microphone.`);
         setTimeout(() => setHostNotice(""), 3200);
+      } else if (ev.command === "lower_hand" && ev.target_employee_id === myId) {
+        setHandRaised(false);
+        broadcastMediaState({ handRaised: false });
+        setHostNotice(`Host (${ev.host_name || "Host"}) lowered your hand.`);
+        setTimeout(() => setHostNotice(""), 2600);
       } else if (ev.command === "spotlight") {
         setPinnedId(ev.target_employee_id === myId ? "local" : String(ev.target_employee_id || ""));
       }
@@ -1220,11 +1390,19 @@ export default function CallOverlay({
           } else if (ev.media_state.caption && captionsOn) {
             setCaptionText(`${ev.from_full_name || "Teammate"}: ${ev.media_state.caption}`);
           } else {
+            if ("screenSharing" in ev.media_state || ev.media_state.screenStreamId || ev.media_state.screenTrackId) {
+              remoteScreenMetaRef.current[fromId] = {
+                active: Boolean(ev.media_state.screenSharing),
+                screenStreamId: ev.media_state.screenStreamId || "",
+                screenTrackId: ev.media_state.screenTrackId || "",
+              };
+            }
             setRemotePeers((prev) => ({
               ...prev,
               [fromId]: {
                 ...(prev[fromId] || { name: ev.from_full_name || `Member #${fromId}` }),
                 ...ev.media_state,
+                ...(ev.media_state.screenSharing === false ? { screenStream: null } : {}),
               },
             }));
           }
@@ -1389,34 +1567,51 @@ export default function CallOverlay({
   };
 
   const toggleScreenShare = async () => {
-    if (isVoiceOnly) return;
-    if (screenSharing) {
+    const stopSharingInternal = async () => {
+      screenSharingRef.current = false;
+      Object.entries(screenSendersRef.current).forEach(([pid, sender]) => {
+        const pc = peersRef.current[pid];
+        if (pc && sender) {
+          try {
+            pc.removeTrack(sender);
+          } catch {}
+        }
+      });
+      screenSendersRef.current = {};
       screenStreamRef.current?.getTracks().forEach((t) => t.stop());
       screenStreamRef.current = null;
-      const camTrack = camOn ? (localStreamRef.current?.getVideoTracks()?.[0] || null) : null;
-      replaceOutgoingVideoTrack(camTrack);
       setScreenSharing(false);
       if (pinnedId === "local") setPinnedId(null);
-      broadcastMediaState({ screenSharing: false, camOn });
+      broadcastMediaState({ screenSharing: false, screenStreamId: "", screenTrackId: "", camOn });
+      for (const pid of Object.keys(peersRef.current)) {
+        await sendOfferToPeer(Number(pid));
+      }
+    };
+
+    if (screenSharing) {
+      await stopSharingInternal();
       return;
     }
     try {
       const disp = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       const screenTrack = disp.getVideoTracks()[0];
       screenStreamRef.current = disp;
-      Object.values(peersRef.current).forEach((pc) => {
-        const sender = getVideoSender(pc);
-        if (sender) sender.replaceTrack(screenTrack).catch(() => {});
-        else pc.addTrack(screenTrack, disp);
+      screenSharingRef.current = true;
+      broadcastMediaState({
+        screenSharing: true,
+        screenStreamId: disp.id,
+        screenTrackId: screenTrack.id,
       });
+      for (const [pid, pc] of Object.entries(peersRef.current)) {
+        try {
+          screenSendersRef.current[pid] = pc.addTrack(screenTrack, disp);
+          await sendOfferToPeer(Number(pid));
+        } catch {}
+      }
       screenTrack.onended = () => {
-        setScreenSharing(false);
-        const camTrack = localStreamRef.current?.getVideoTracks()?.[0] || null;
-        replaceOutgoingVideoTrack(camTrack);
-        broadcastMediaState({ screenSharing: false });
+        stopSharingInternal();
       };
       setScreenSharing(true);
-      broadcastMediaState({ screenSharing: true });
     } catch {
       setCallErr("Screen sharing was cancelled or blocked.");
     }
@@ -1519,15 +1714,24 @@ export default function CallOverlay({
 
   const handleHangup = async (endForAll = false) => {
     const cid = activeCall?.call_id;
+    setLeaveConfirmOpen(false);
     cleanupMedia();
     if (cid) {
       await actOnCallSession(
         token,
         cid,
-        endForAll || (isHost && !activeCall?.is_group) ? "end" : "leave"
+        endForAll || (isHost && !activeCall?.is_group && allTiles.length <= 2) ? "end" : "leave"
       ).catch(() => {});
     }
     onCallEnded?.();
+  };
+
+  const requestLeaveCall = () => {
+    if (isHost && (allTiles.length > 2 || (activeCall?.is_group && allTiles.length >= 2))) {
+      setLeaveConfirmOpen(true);
+      return;
+    }
+    handleHangup(false);
   };
 
   const handlePopOutWindow = () => {
@@ -1553,23 +1757,23 @@ export default function CallOverlay({
 
   const allTiles = useMemo(() => {
     if (!activeCall) return [];
+    const hostIdResolved = currentHostId || activeCall.initiator;
     const map = new Map();
     map.set("local", {
       id: "local",
-      stream:
-        !isVoiceOnly && screenSharing && screenStreamRef.current
-          ? screenStreamRef.current
-          : localStreamState,
-      label: `You (${profile?.full_name || "Me"})${screenSharing ? " • Presenting" : ""}`,
+      stream: localStreamState,
+      screenStream: screenSharing ? screenStreamRef.current : null,
+      label: `You (${profile?.full_name || "Me"})`,
+      employeeCode: profile?.employee_code || "",
       positionLabel: profile?.position_label || profile?.designation || "",
       avatarUrl: profile?.avatar_url || "",
       muted: true,
       isLocal: true,
-      isPresenting: !isVoiceOnly && screenSharing,
+      isPresenting: Boolean(screenSharing),
       handRaised,
       peerMicOff: !micOn || onHold,
-      peerCamOff: isVoiceOnly || (!camOn && !screenSharing),
-      isHost,
+      peerCamOff: isVoiceOnly || !camOn,
+      isHost: hostIdResolved === myId,
     });
     Object.entries(remotePeers).forEach(([pid, info]) => {
       const rInfo = rosterMap[Number(pid)] || dirById[Number(pid)] || {};
@@ -1577,17 +1781,19 @@ export default function CallOverlay({
       map.set(String(pid), {
         id: String(pid),
         stream: info.stream,
+        screenStream: info.screenStream || null,
         trackVer: info.trackVer || 0,
-        label: `${fullName}${info.screenSharing ? " • Presenting" : ""}`,
+        label: fullName,
+        employeeCode: rInfo.employee_code || "",
         positionLabel: rInfo.position_label || rInfo.designation || "",
         avatarUrl: rInfo.avatar_url || "",
         muted: false,
         isLocal: false,
-        isPresenting: Boolean(info.screenSharing),
+        isPresenting: Boolean(info.screenSharing || info.screenStream),
         handRaised: Boolean(info.handRaised),
         peerMicOff: info.micOn === false,
-        peerCamOff: isVoiceOnly || (info.camOn === false && !info.screenSharing),
-        isHost: activeCall.initiator === Number(pid),
+        peerCamOff: isVoiceOnly || info.camOn === false,
+        isHost: hostIdResolved === Number(pid),
       });
     });
     Object.values(rosterMap).forEach((p) => {
@@ -1597,7 +1803,9 @@ export default function CallOverlay({
         map.set(key, {
           id: key,
           stream: null,
+          screenStream: null,
           label: p.full_name || dInfo.full_name || `Member #${p.id}`,
+          employeeCode: p.employee_code || dInfo.employee_code || "",
           positionLabel: p.position_label || dInfo.position_label || p.designation || "",
           avatarUrl: p.avatar_url || dInfo.avatar_url || "",
           muted: false,
@@ -1606,17 +1814,19 @@ export default function CallOverlay({
           handRaised: false,
           peerMicOff: true,
           peerCamOff: true,
-          isHost: activeCall.initiator === p.id,
+          isHost: hostIdResolved === p.id,
         });
       }
     });
     return Array.from(map.values());
   }, [
     activeCall,
+    currentHostId,
     isVoiceOnly,
     screenSharing,
     localStreamState,
     profile?.full_name,
+    profile?.employee_code,
     profile?.position_label,
     profile?.designation,
     profile?.avatar_url,
@@ -1624,7 +1834,6 @@ export default function CallOverlay({
     micOn,
     camOn,
     onHold,
-    isHost,
     remotePeers,
     rosterMap,
     dirById,
@@ -1634,56 +1843,112 @@ export default function CallOverlay({
   if (incomingCall && !activeCall) {
     const isIncVideo = incomingCall.call_type === "video";
     return (
-      <div className="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-5 sm:w-84 z-[60] bg-slate-900 text-white rounded-2xl border border-indigo-500/60 shadow-2xl p-4 space-y-3">
-        <div className="flex items-center gap-3">
-          <ParticipantAvatar
-            avatarUrl={incomingCall.initiator_avatar_url || ""}
-            name={incomingCall.initiator_name || incomingCall.title || "GB"}
-            sizeCls="w-12 h-12 text-base"
-            speaking
-          />
-          <div className="min-w-0 flex-1">
-            <div
-              className={`text-[10px] uppercase font-extrabold tracking-wider flex items-center gap-1 ${
-                isIncVideo ? "text-indigo-300" : "text-emerald-400"
+      <div
+        className="fixed inset-0 z-[75] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4"
+        role="dialog"
+        aria-modal="true"
+      >
+        <div className="w-full max-w-md rounded-3xl bg-slate-900 text-white border border-indigo-400/40 shadow-2xl p-6 sm:p-7 space-y-5 text-center relative overflow-hidden">
+          <div className="flex flex-col items-center gap-3">
+            <span
+              className={`px-3 py-1 rounded-full text-[11px] uppercase font-extrabold tracking-wider inline-flex items-center gap-1.5 ${
+                isIncVideo
+                  ? "bg-indigo-500/20 text-indigo-200 border border-indigo-400/40"
+                  : "bg-emerald-500/20 text-emerald-200 border border-emerald-400/40"
               }`}
             >
-              {isIncVideo ? <Video className="w-3 h-3" /> : <Phone className="w-3 h-3" />}
+              {isIncVideo ? <Video className="w-3.5 h-3.5" /> : <Phone className="w-3.5 h-3.5" />}
               {isIncVideo ? "Incoming Video Call" : "Incoming Voice Call"}
+            </span>
+
+            <div className="py-2">
+              <ParticipantAvatar
+                avatarUrl={incomingCall.initiator_avatar_url || ""}
+                name={incomingCall.initiator_name || incomingCall.title || "GB"}
+                sizeCls="w-24 h-24 text-2xl"
+                speaking
+              />
             </div>
-            <div className="font-extrabold text-sm truncate">
-              {incomingCall.initiator_name || incomingCall.title}
-            </div>
-            {incomingCall.initiator_position && (
-              <div className="text-[10px] font-semibold text-indigo-300 truncate">
-                {incomingCall.initiator_position}
+
+            <div className="space-y-1 max-w-full">
+              <h3 className="text-xl font-extrabold truncate">
+                {incomingCall.initiator_name || incomingCall.title}
+              </h3>
+              <div className="text-xs font-semibold text-indigo-300 truncate">
+                {incomingCall.initiator_code ? (
+                  <span className="font-mono text-emerald-300 mr-1.5">
+                    {incomingCall.initiator_code}
+                  </span>
+                ) : null}
+                {incomingCall.initiator_position || "Team Member"}
               </div>
-            )}
-            <div className="text-[11px] text-slate-300 truncate">{incomingCall.title}</div>
+              <div className="text-xs text-slate-300 truncate pt-0.5">{incomingCall.title}</div>
+              {incomingCall.call_id && (
+                <div className="text-[11px] font-mono text-slate-400">{incomingCall.call_id}</div>
+              )}
+            </div>
           </div>
-        </div>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={async () => {
-              await actOnCallSession(token, incomingCall.call_id, "decline").catch(() => {});
-              onClearIncoming?.();
-            }}
-            className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 font-bold text-xs flex items-center justify-center gap-1"
-          >
-            <PhoneOff className="w-3.5 h-3.5" /> Decline
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              const joined = await actOnCallSession(token, incomingCall.call_id, "accept").catch(() => incomingCall);
-              onAcceptIncoming?.(joined || incomingCall);
-            }}
-            className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 font-bold text-xs flex items-center justify-center gap-1"
-          >
-            {isIncVideo ? <Video className="w-3.5 h-3.5" /> : <Phone className="w-3.5 h-3.5" />}
-            Accept
-          </button>
+
+          {/* Pre-Answer Mic & Camera Toggles inside Middle Popup */}
+          <div className="flex items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => setIncMicOn((v) => !v)}
+              className={`px-3.5 py-2 rounded-2xl border text-xs font-bold inline-flex items-center gap-1.5 transition ${
+                incMicOn
+                  ? "bg-slate-800 border-white/15 text-white hover:bg-slate-700"
+                  : "bg-rose-600/90 border-rose-400 text-white"
+              }`}
+            >
+              {incMicOn ? <Mic className="w-4 h-4 text-emerald-400" /> : <MicOff className="w-4 h-4" />}
+              {incMicOn ? "Mic On" : "Mic Muted"}
+            </button>
+
+            {isIncVideo && (
+              <button
+                type="button"
+                onClick={() => setIncCamOn((v) => !v)}
+                className={`px-3.5 py-2 rounded-2xl border text-xs font-bold inline-flex items-center gap-1.5 transition ${
+                  incCamOn
+                    ? "bg-slate-800 border-white/15 text-white hover:bg-slate-700"
+                    : "bg-rose-600/90 border-rose-400 text-white"
+                }`}
+              >
+                {incCamOn ? <Video className="w-4 h-4 text-indigo-300" /> : <VideoOff className="w-4 h-4" />}
+                {incCamOn ? "Camera On" : "Camera Off"}
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 pt-1">
+            <button
+              type="button"
+              onClick={async () => {
+                await actOnCallSession(token, incomingCall.call_id, "decline").catch(() => {});
+                onClearIncoming?.();
+              }}
+              className="py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition"
+            >
+              <PhoneOff className="w-4 h-4" /> Decline
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const joined = await actOnCallSession(token, incomingCall.call_id, "accept").catch(
+                  () => incomingCall
+                );
+                onAcceptIncoming?.({
+                  ...(joined || incomingCall),
+                  _initialMicOn: incMicOn,
+                  _initialCamOn: isIncVideo ? incCamOn : false,
+                });
+              }}
+              className="py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition"
+            >
+              {isIncVideo ? <Video className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
+              Accept
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1695,12 +1960,18 @@ export default function CallOverlay({
   const safePage = Math.min(gridPage, totalPages - 1);
   const pagedTiles = allTiles.slice(safePage * TILES_PER_PAGE, (safePage + 1) * TILES_PER_PAGE);
 
-  // Auto-spotlight any presenting screen share (or manually pinned tile)
-  const activePresenterTile = !isVoiceOnly ? allTiles.find((t) => t.isPresenting) : null;
-  const spotlightTile = !isVoiceOnly
-    ? (pinnedId ? allTiles.find((t) => t.id === pinnedId) : activePresenterTile)
-    : null;
-  const sideTiles = spotlightTile ? pagedTiles.filter((t) => t.id !== spotlightTile.id) : pagedTiles;
+  // Auto-spotlight any presenting screen share (even during Voice Calls!) or manually pinned tile
+  const activePresenterTile = allTiles.find((t) => t.isPresenting && (t.screenStream || t.stream));
+  const spotlightTile = pinnedId
+    ? allTiles.find((t) => t.id === pinnedId)
+    : activePresenterTile || null;
+  const isScreenStage = Boolean(activePresenterTile && (!pinnedId || spotlightTile?.id === activePresenterTile.id));
+  // When presenting screen share, Google Meet keeps ALL participants (including presenter!) in the right vertical column
+  const sideTiles = isScreenStage
+    ? pagedTiles
+    : spotlightTile
+    ? pagedTiles.filter((t) => t.id !== spotlightTile.id)
+    : pagedTiles;
 
   // 1-to-1 Video Call PiP mode: remote peer fills main big stage, local sits in bottom-right PiP box
   const remoteOnlyTiles = allTiles.filter((t) => !t.isLocal);
@@ -1854,10 +2125,10 @@ export default function CallOverlay({
             {floatingReactions.map((r) => (
               <div
                 key={r.id}
-                className="animate-bounce px-3 py-1.5 rounded-full bg-black/70 border border-white/15 text-base shadow-lg flex items-center gap-1.5"
+                className="animate-bounce px-3.5 py-2 rounded-full bg-slate-950/85 border border-white/20 shadow-lg flex items-center gap-2"
               >
-                <span>{r.emoji}</span>
-                <span className="text-[10px] font-bold text-slate-300">{r.sender}</span>
+                <ReactionGlyph code={r.emoji} className="w-4 h-4" />
+                <span className="text-[11px] font-bold text-slate-200">{r.sender}</span>
               </div>
             ))}
           </div>
@@ -1872,18 +2143,108 @@ export default function CallOverlay({
         )}
 
         <div className="flex-1 min-w-0 overflow-y-auto flex flex-col justify-center gap-3 relative">
-          {isVoiceOnly ? (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 max-w-4xl mx-auto w-full my-auto">
+          {spotlightTile ? (
+            <div className="flex-1 grid lg:grid-cols-[1fr_275px] gap-3 min-h-0">
+              <VideoTile
+                {...spotlightTile}
+                stream={
+                  isScreenStage
+                    ? activePresenterTile.screenStream || activePresenterTile.stream
+                    : spotlightTile.stream
+                }
+                isPresenting={isScreenStage}
+                label={
+                  isScreenStage
+                    ? `${activePresenterTile.label} • Presenting Screen`
+                    : spotlightTile.label
+                }
+                pinned
+                featured
+                speakerId={selectedSpeaker}
+                effectMode={bgEffect}
+                onPin={() => setPinnedId(null)}
+              />
+              <div className="flex lg:flex-col gap-2.5 overflow-auto pr-0.5">
+                {sideTiles.map((t) =>
+                  isVoiceOnly ? (
+                    <VoiceParticipantCard
+                      key={t.id}
+                      stream={t.stream}
+                      trackVer={t.trackVer || 0}
+                      label={t.label}
+                      employeeCode={t.employeeCode}
+                      positionLabel={t.positionLabel}
+                      avatarUrl={t.avatarUrl}
+                      muted={t.muted}
+                      peerMicOff={t.peerMicOff}
+                      handRaised={t.handRaised}
+                      isPresenting={t.isPresenting}
+                      isHost={t.isHost}
+                      compact
+                      speakerId={selectedSpeaker}
+                      holdActive={onHold}
+                      canModerate={isHost && t.id !== "local"}
+                      onMutePeer={() =>
+                        wsClient?.send?.({
+                          type: "webrtc.host_command",
+                          call_id: activeCall.call_id,
+                          command: "mute",
+                          target_employee_id: Number(t.id),
+                        })
+                      }
+                      onLowerHand={() =>
+                        wsClient?.send?.({
+                          type: "webrtc.host_command",
+                          call_id: activeCall.call_id,
+                          command: "lower_hand",
+                          target_employee_id: Number(t.id),
+                        })
+                      }
+                      onRemovePeer={() =>
+                        actOnCallSession(token, activeCall.call_id, "remove", {
+                          target_employee_id: Number(t.id),
+                        }).catch(() => {})
+                      }
+                    />
+                  ) : (
+                    <VideoTile
+                      key={t.id}
+                      {...t}
+                      isPresenting={false}
+                      compact
+                      speakerId={selectedSpeaker}
+                      effectMode={bgEffect}
+                      onPin={() => setPinnedId(t.id)}
+                    />
+                  )
+                )}
+              </div>
+            </div>
+          ) : isVoiceOnly ? (
+            <div
+              className={`grid gap-4 mx-auto w-full my-auto ${
+                pagedTiles.length === 1
+                  ? "grid-cols-1 max-w-md"
+                  : pagedTiles.length === 2
+                  ? "grid-cols-1 sm:grid-cols-2 max-w-3xl"
+                  : pagedTiles.length <= 4
+                  ? "grid-cols-1 sm:grid-cols-2 max-w-4xl"
+                  : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 max-w-6xl"
+              }`}
+            >
               {pagedTiles.map((t) => (
                 <VoiceParticipantCard
                   key={t.id}
                   stream={t.stream}
                   trackVer={t.trackVer || 0}
                   label={t.label}
+                  employeeCode={t.employeeCode}
                   positionLabel={t.positionLabel}
                   avatarUrl={t.avatarUrl}
                   muted={t.muted}
                   peerMicOff={t.peerMicOff}
+                  handRaised={t.handRaised}
+                  isPresenting={t.isPresenting}
                   isHost={t.isHost}
                   speakerId={selectedSpeaker}
                   holdActive={onHold}
@@ -1896,6 +2257,14 @@ export default function CallOverlay({
                       target_employee_id: Number(t.id),
                     })
                   }
+                  onLowerHand={() =>
+                    wsClient?.send?.({
+                      type: "webrtc.host_command",
+                      call_id: activeCall.call_id,
+                      command: "lower_hand",
+                      target_employee_id: Number(t.id),
+                    })
+                  }
                   onRemovePeer={() =>
                     actOnCallSession(token, activeCall.call_id, "remove", {
                       target_employee_id: Number(t.id),
@@ -1903,29 +2272,6 @@ export default function CallOverlay({
                   }
                 />
               ))}
-            </div>
-          ) : spotlightTile ? (
-            <div className="flex-1 grid lg:grid-cols-[1fr_250px] gap-3 min-h-0">
-              <VideoTile
-                {...spotlightTile}
-                pinned
-                featured
-                speakerId={selectedSpeaker}
-                effectMode={bgEffect}
-                onPin={() => setPinnedId(null)}
-              />
-              <div className="flex lg:flex-col gap-2 overflow-auto">
-                {sideTiles.map((t) => (
-                  <VideoTile
-                    key={t.id}
-                    {...t}
-                    compact
-                    speakerId={selectedSpeaker}
-                    effectMode={bgEffect}
-                    onPin={() => setPinnedId(t.id)}
-                  />
-                ))}
-              </div>
             </div>
           ) : isOneToOnePiP ? (
             <div className="flex-1 relative min-h-0 flex items-center justify-center">
@@ -2400,17 +2746,22 @@ export default function CallOverlay({
         )}
 
         {dockPopover === "reactions" && (
-          <div className="mb-2.5 px-3 py-2 rounded-full bg-[#27292e] border border-white/15 shadow-2xl flex items-center gap-2">
-            {REACTION_EMOJIS.map((em) => (
-              <button
-                key={em}
-                type="button"
-                onClick={() => sendReaction(em)}
-                className="text-xl hover:scale-125 transition px-1"
-              >
-                {em}
-              </button>
-            ))}
+          <div className="mb-2.5 px-3 py-2 rounded-full bg-[#27292e] border border-white/15 shadow-2xl flex items-center gap-1.5">
+            {REACTION_ITEMS.map((item) => {
+              const Icon = item.Icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => sendReaction(item.id)}
+                  className="px-2.5 py-1.5 rounded-full hover:bg-white/15 hover:scale-110 transition inline-flex items-center gap-1 text-[11px] font-bold text-slate-200"
+                  title={item.label}
+                >
+                  <Icon className={`w-4 h-4 ${item.cls}`} />
+                  <span className="hidden sm:inline">{item.label}</span>
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -2504,16 +2855,28 @@ export default function CallOverlay({
           </div>
 
           {isVoiceOnly ? (
-            <button
-              type="button"
-              onClick={toggleHold}
-              className={`p-3 rounded-full ${
-                onHold ? "bg-amber-400 text-slate-950" : "bg-[#34373e] hover:bg-white/15"
-              }`}
-              title={onHold ? "Resume Call" : "Hold Call"}
-            >
-              {onHold ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={toggleHold}
+                className={`p-3 rounded-full ${
+                  onHold ? "bg-amber-400 text-slate-950" : "bg-[#34373e] hover:bg-white/15"
+                }`}
+                title={onHold ? "Resume Call" : "Hold Call"}
+              >
+                {onHold ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={toggleScreenShare}
+                className={`p-3 rounded-full transition ${
+                  screenSharing ? "bg-emerald-600 text-white" : "bg-[#34373e] hover:bg-white/15"
+                }`}
+                title={screenSharing ? "Stop presenting" : "Present screen"}
+              >
+                <MonitorUp className="w-4 h-4" />
+              </button>
+            </>
           ) : (
             <>
               <div
@@ -2636,14 +2999,73 @@ export default function CallOverlay({
 
           <button
             type="button"
-            onClick={() => handleHangup(false)}
+            onClick={requestLeaveCall}
             className="px-5 py-3 rounded-full bg-[#ea4335] hover:bg-rose-600 text-white font-bold inline-flex items-center justify-center shadow-lg"
-            title="Leave call"
+            title="Leave or end call"
           >
             <PhoneOff className="w-4 h-4" />
           </button>
         </div>
       </div>
+
+      {/* Host Leave Choice Modal when >2 members (or hosted group call) */}
+      {leaveConfirmOpen && (
+        <div
+          className="fixed inset-0 z-[80] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-white/15 p-6 shadow-2xl space-y-4 text-left">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center shrink-0">
+                <Shield className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-base font-extrabold text-white">Host Leave Options</h4>
+                <p className="text-xs text-slate-300 mt-1">
+                  There are {allTiles.length} members currently in this call. Choose whether to leave the call running or end it for everyone.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-white/5 border border-white/10 text-[11px] text-slate-300">
+              {isVoiceOnly ? (
+                <span>
+                  <strong>Voice Call Link Rule:</strong> Ending for everyone closes this call permanently and disables the join link.
+                </span>
+              ) : (
+                <span>
+                  <strong>Video Meeting Link Rule:</strong> Even if ended for everyone, teammates can rejoin again later using this same video call link (<span className="font-mono text-indigo-300">{activeCall.call_id}</span>).
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={() => handleHangup(false)}
+                className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-2"
+              >
+                Just Leave Call (Keep Active for Others)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleHangup(true)}
+                className="w-full py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center justify-center gap-2"
+              >
+                <PhoneOff className="w-4 h-4" /> End Call for Everyone
+              </button>
+              <button
+                type="button"
+                onClick={() => setLeaveConfirmOpen(false)}
+                className="w-full py-2 rounded-xl bg-white/10 hover:bg-white/15 text-slate-200 font-bold text-xs"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

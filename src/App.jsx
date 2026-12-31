@@ -36,11 +36,14 @@ import {
   Menu,
   MessageSquare,
   Monitor,
+  Newspaper,
   PanelLeftClose,
   PanelLeftOpen,
   Phone,
   Play,
   Shield,
+  Smartphone,
+  Sparkles,
   User,
   UserCheck,
   UserPlus,
@@ -66,6 +69,7 @@ import { clearAllEmployeeCache, getCached, setCached } from "./utils/deviceCache
 import { isElectronApp, isNativeAndroidApp } from "./utils/platform";
 import {
   initEmployeePushNotifications,
+  setAppIconBadge,
   showBrowserOrDesktopNotification,
   unregisterEmployeePushToken,
 } from "./utils/pushNotifications";
@@ -74,7 +78,6 @@ import {
   persistAuthSession,
   clearPersistentAuth,
   recordSessionActivity,
-  isSessionMfaLockExpired,
   TOKEN_KEY,
   PROFILE_HINT_KEY,
 } from "./utils/sessionLock";
@@ -102,6 +105,8 @@ import InboxPage from "./pages/InboxPage";
 import WorkLogsPage from "./pages/WorkLogsPage";
 import ChatPage, { PRESENCE_META, PresenceDot } from "./pages/ChatPage";
 import MeetPage from "./pages/MeetPage";
+import BlogsPage from "./pages/BlogsPage";
+import ProfilePage from "./pages/ProfilePage";
 
 const SIDEBAR_COLLAPSED_KEY = "gbt_employee_sidebar_collapsed";
 
@@ -185,6 +190,7 @@ const TAB_TO_PATH = {
   inbox: "/inbox",
   chat: "/chat",
   meet: "/meet",
+  blogs: "/blogs",
   work_logs: "/work-logs",
   leaves: "/leaves",
   payouts: "/payouts",
@@ -277,11 +283,7 @@ export default function App() {
   const [initialAuth] = useState(() => hydratePersistentAuth());
   const [token, setToken] = useState(() => initialAuth.token || "");
   const [profileHint, setProfileHint] = useState(() => initialAuth.profileHint || null);
-  const [mfaLocked, setMfaLocked] = useState(() => {
-    if (!initialAuth.token) return false;
-    if (initialAuth.profileHint?.mfa_exempt && !initialAuth.profileHint?.mfa_enabled) return false;
-    return isSessionMfaLockExpired();
-  });
+  const [mfaLocked, setMfaLocked] = useState(false);
   const [mustChangePassword, setMustChangePassword] = useState(() =>
     Boolean(profileHint?.must_change_password)
   );
@@ -328,9 +330,10 @@ export default function App() {
   const [monthCal, setMonthCal] = useState(null);
   const [attReqForm, setAttReqForm] = useState({
     date: new Date().toISOString().slice(0, 10),
+    request_type: "regularization",
     requested_status: "present",
-    requested_check_in: "09:30",
-    requested_check_out: "18:30",
+    requested_check_in: "09:00",
+    requested_check_out: "18:00",
     reason: "",
   });
   const [savingAttReq, setSavingAttReq] = useState(false);
@@ -348,10 +351,12 @@ export default function App() {
   const [profileForm, setProfileForm] = useState({
     phone: "",
     alternate_phone: "",
+    personal_email: "",
     address: "",
     permanent_address: "",
     emergency_contact: "",
     blood_group: "",
+    skills: "",
     reason: "",
   });
   const [avatarUpload, setAvatarUpload] = useState(null);
@@ -395,6 +400,35 @@ export default function App() {
     if (!workspace) setLoading(true);
     try {
       const data = await fetchEmployeeWorkspace(tk);
+      const incomingNotifs = data.notifications || [];
+      if (seenNotifIdsRef.current === null) {
+        seenNotifIdsRef.current = new Set(incomingNotifs.map((n) => n.id));
+      } else {
+        for (const n of incomingNotifs) {
+          if (!seenNotifIdsRef.current.has(n.id)) {
+            seenNotifIdsRef.current.add(n.id);
+            if (!n.is_read) {
+              fireDesktopAlert(
+                `notif-${n.id}`,
+                n.title,
+                n.message,
+                n.link_path || "/inbox",
+                n.notif_type === "chat"
+                  ? "Team Chat"
+                  : n.notif_type === "call"
+                  ? "Incoming Call"
+                  : "Workspace Notification"
+              );
+              setLiveToast({
+                title: n.title,
+                body: n.message,
+                link: n.link_path || "/inbox",
+              });
+              setTimeout(() => setLiveToast(null), 6000);
+            }
+          }
+        }
+      }
       setWorkspace(data);
       setCached("workspace_snapshot", data);
       setMonthCal(data.attendance_calendar || null);
@@ -416,10 +450,12 @@ export default function App() {
       setProfileForm({
         phone: data.profile?.phone || "",
         alternate_phone: data.profile?.alternate_phone || "",
+        personal_email: data.profile?.personal_email || "",
         address: data.profile?.address || "",
         permanent_address: data.profile?.permanent_address || "",
         emergency_contact: data.profile?.emergency_contact || "",
         blood_group: data.profile?.blood_group || "",
+        skills: data.profile?.skills || "",
         reason: "",
       });
     } catch (err) {
@@ -448,47 +484,23 @@ export default function App() {
     }
   };
 
-  // Activity tracking for 1-hour inactivity MFA lock (starts when closed/hidden, resets on reopen)
+  // Lightweight session activity tracking (no 1-hour inactivity MFA lock)
   useEffect(() => {
     if (!token || verifyMatch) return undefined;
-    if (!mfaLocked) {
-      recordSessionActivity(true);
-    }
-    const checkOrRecord = () => {
-      if (document.visibilityState === "hidden") {
-        recordSessionActivity(true);
-        return;
-      }
-      if (!mfaLocked && isSessionMfaLockExpired()) {
-        const p = workspace?.profile || profileHint;
-        if (p?.mfa_enabled || !p?.mfa_exempt) {
-          setMfaLocked(true);
-          return;
-        }
-      }
-      if (!mfaLocked) recordSessionActivity(true);
-    };
-    const onUserTouch = () => {
-      if (!mfaLocked) recordSessionActivity(false);
-    };
-    const onHide = () => {
-      recordSessionActivity(true);
-    };
-    document.addEventListener("visibilitychange", checkOrRecord);
-    window.addEventListener("focus", checkOrRecord);
+    recordSessionActivity(true);
+    const onUserTouch = () => recordSessionActivity(false);
+    const onHide = () => recordSessionActivity(true);
     window.addEventListener("pagehide", onHide);
     window.addEventListener("beforeunload", onHide);
     window.addEventListener("pointerdown", onUserTouch, { passive: true });
     window.addEventListener("keydown", onUserTouch, { passive: true });
     return () => {
-      document.removeEventListener("visibilitychange", checkOrRecord);
-      window.removeEventListener("focus", checkOrRecord);
       window.removeEventListener("pagehide", onHide);
       window.removeEventListener("beforeunload", onHide);
       window.removeEventListener("pointerdown", onUserTouch);
       window.removeEventListener("keydown", onUserTouch);
     };
-  }, [token, mfaLocked, Boolean(verifyMatch)]);
+  }, [token, Boolean(verifyMatch)]);
 
   useEffect(() => {
     if (!window.gbtDesktop?.onNavigate) return undefined;
@@ -557,6 +569,7 @@ export default function App() {
   const myProfileIdRef = useRef(null);
   myProfileIdRef.current = workspace?.profile?.id || profileHint?.id || null;
   const recentNotifKeysRef = useRef(new Set());
+  const seenNotifIdsRef = useRef(null);
 
   const fireDesktopAlert = (dedupeKey, title, body, linkPath, category = "GramBasket Alert") => {
     if (dedupeKey) {
@@ -594,6 +607,9 @@ export default function App() {
         setLastWsEvent(evt);
         if (evt.event === "notification.created" && evt.notification) {
           const n = evt.notification;
+          if (seenNotifIdsRef.current) {
+            seenNotifIdsRef.current.add(n.id);
+          }
           fireDesktopAlert(
             `notif-${n.id}`,
             n.title,
@@ -615,7 +631,10 @@ export default function App() {
             prev
               ? {
                   ...prev,
-                  unread_notifications_count: (prev.unread_notifications_count || 0) + 1,
+                  unread_notifications_count:
+                    typeof evt.unread_count === "number"
+                      ? evt.unread_count
+                      : (prev.unread_notifications_count || 0) + 1,
                   notifications: [n, ...(prev.notifications || [])],
                 }
               : prev
@@ -722,6 +741,11 @@ export default function App() {
     const timer = setInterval(updateElapsed, 1000);
     return () => clearInterval(timer);
   }, [workspace?.today_attendance?.is_on_break, workspace?.today_attendance?.break_started_at]);
+
+  const unreadBadge = workspace?.unread_notifications_count || 0;
+  useEffect(() => {
+    setAppIconBadge(token ? unreadBadge : 0);
+  }, [token, unreadBadge]);
 
   const navigateToTab = (tabId) => {
     navigate(TAB_TO_PATH[tabId] || "/dashboard");
@@ -947,11 +971,11 @@ export default function App() {
   const execSummary = workspace?.executive_summary || null;
 
   const motivationalQuote = [
-    "✨ Small daily wins build extraordinary results.",
-    "🚀 Stay focused, take mindful breaks, and own your day!",
-    "🌿 Progress beats perfection — keep moving forward.",
-    "💡 Great work begins with clarity and a calm mind.",
-    "🌟 Your effort today shapes tomorrow's milestone!",
+    "Small daily wins build extraordinary results.",
+    "Stay focused, take mindful breaks, and own your day.",
+    "Progress beats perfection — keep moving forward.",
+    "Great work begins with clarity and a calm mind.",
+    "Your effort today shapes tomorrow's milestone.",
   ][new Date().getHours() % 5];
 
   const liveBreakTotalMins =
@@ -1056,10 +1080,12 @@ export default function App() {
         const fd = new FormData();
         fd.append("phone", profileForm.phone);
         fd.append("alternate_phone", profileForm.alternate_phone);
+        fd.append("personal_email", profileForm.personal_email || "");
         fd.append("address", profileForm.address);
         fd.append("permanent_address", profileForm.permanent_address);
         fd.append("emergency_contact", profileForm.emergency_contact);
         fd.append("blood_group", profileForm.blood_group);
+        fd.append("skills", profileForm.skills || "");
         if (profileForm.reason) fd.append("reason", profileForm.reason);
         fd.append("avatar", avatarUpload);
         res = await updateMyProfile(token, fd);
@@ -1095,36 +1121,46 @@ export default function App() {
     }
   };
 
-  const unreadBadge = workspace?.unread_notifications_count || 0;
-  // Pure Role-Based Navigation Menus (Employee, TL/Manager/DeptHead, HR 3-Tier, Executive/Admin)
+  // Category-Organized Role Navigation Menus
   const navGroups = isHighLevel
     ? [
         {
-          heading: effectiveRole === "admin" ? "Super Admin Command" : "Executive Leadership",
+          heading: effectiveRole === "admin" ? "Command & People" : "Executive Overview",
           items: [
             { id: "dashboard", label: effectiveRole === "admin" ? "Admin Overview" : "Executive Overview", icon: LayoutDashboard },
-            { id: "hr_staff", label: "Employees & Promotions", icon: Award },
-            { id: "hr_tickets", label: "Ticket Queue", icon: LifeBuoy },
             { id: "hr_onboarding", label: "Onboard Staff", icon: UserPlus },
+            { id: "hr_staff", label: "Employees & Promotions", icon: Award },
             ...(profile?.is_superuser
               ? [{ id: "hr_admin_accounts", label: "C-Suite / HR / Admin", icon: Shield }]
               : []),
-            { id: "hr_leaves", label: "Leave Approvals", icon: CalendarDays },
-            { id: "hr_attendance", label: "Org Attendance & OT", icon: Clock },
-            { id: "hr_att_requests", label: "Attendance Requests", icon: UserCheck },
-            { id: "hr_payouts", label: "Payroll & Payouts", icon: IndianRupee },
             { id: "manager_team", label: "Department & Teams", icon: Users },
-            { id: "work_logs", label: "Work Assignments & Logs", icon: ClipboardList },
-            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
-            { id: "meet", label: "Video Meet & Calls", icon: Video },
-            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Inbox },
           ],
         },
         {
-          heading: "My Identity",
+          heading: "Attendance, Leave & Payroll",
+          items: [
+            { id: "hr_attendance", label: "Org Attendance & OT", icon: Clock },
+            { id: "hr_att_requests", label: "Attendance Requests", icon: UserCheck },
+            { id: "hr_leaves", label: "Leave Approvals", icon: CalendarDays },
+            { id: "hr_tickets", label: "Ticket Queue", icon: LifeBuoy },
+            { id: "hr_payouts", label: "Payroll & Payouts", icon: IndianRupee },
+          ],
+        },
+        {
+          heading: "Work & Communication",
+          items: [
+            { id: "work_logs", label: "Work Logs & Tasks", icon: ClipboardList },
+            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
+            { id: "meet", label: "Video Meet & Calls", icon: Video },
+            { id: "blogs", label: "Blogs & Highlights", icon: Newspaper },
+            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Bell },
+          ],
+        },
+        {
+          heading: "Identity & Profile",
           items: [
             { id: "id_card", label: "Virtual ID Card", icon: CreditCard },
-            { id: "officials", label: "Assigned Officials", icon: UserCheck },
+            { id: "officials", label: "Assigned Officials", icon: Shield },
             { id: "profile", label: "My Profile", icon: User },
           ],
         },
@@ -1134,30 +1170,32 @@ export default function App() {
         {
           heading:
             profile?.hr_tier === "hr_supervisor"
-              ? "HR Supervisor (Top Rank)"
+              ? "HR Supervisor Desk"
               : profile?.hr_tier === "hr_manager"
-              ? "HR Manager (Team)"
-              : "HR Executive (Assigned)",
+              ? "HR Manager Desk"
+              : "HR Executive Desk",
           items: [
             { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-            { id: "hr_tickets", label: "HR Ticket Desk", icon: LifeBuoy },
             { id: "hr_onboarding", label: "Employee Onboarding", icon: UserPlus },
             { id: "hr_staff", label: "Assigned Staff", icon: Users },
-            { id: "hr_leaves", label: "Leave Approvals", icon: CalendarDays },
-            { id: "hr_attendance", label: "Attendance & OT", icon: Clock },
-            { id: "hr_att_requests", label: "Att Requests", icon: UserCheck },
-            { id: "hr_payouts", label: "Salary Payouts", icon: IndianRupee },
-            { id: "manager_team", label: "Lead Reviews", icon: Users },
+            { id: "manager_team", label: "Lead Reviews", icon: Award },
+            { id: "hr_tickets", label: "HR Ticket Desk", icon: LifeBuoy },
           ],
         },
         {
-          heading: "My Self-Service",
+          heading: "HR Attendance & Payroll",
           items: [
-            { id: "attendance", label: "My Attendance", icon: Clock },
-            { id: "tickets", label: "My Tickets", icon: LifeBuoy },
-            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
-            { id: "meet", label: "Video Meet & Calls", icon: Video },
-            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Inbox },
+            { id: "hr_attendance", label: "Org Attendance & OT", icon: Clock },
+            { id: "hr_att_requests", label: "Att Requests", icon: UserCheck },
+            { id: "hr_leaves", label: "Leave Approvals", icon: CalendarDays },
+            { id: "hr_payouts", label: "Salary Payouts", icon: IndianRupee },
+          ],
+        },
+        {
+          heading: "My Time, Work & Comms",
+          items: [
+            { id: "attendance", label: "My Attendance & OT", icon: Clock },
+            { id: "leaves", label: "My Leaves", icon: CalendarDays },
             {
               id: "work_logs",
               label: workspace?.stats?.assigned_works_pending
@@ -1165,10 +1203,19 @@ export default function App() {
                 : "Work Logs & Tasks",
               icon: ClipboardList,
             },
-            { id: "leaves", label: "My Leaves", icon: CalendarDays },
+            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
+            { id: "meet", label: "Video Meet & Calls", icon: Video },
+            { id: "blogs", label: "Blogs & Highlights", icon: Newspaper },
+            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Bell },
+          ],
+        },
+        {
+          heading: "Support, Payroll & Identity",
+          items: [
+            { id: "tickets", label: "My Tickets", icon: LifeBuoy },
             { id: "payouts", label: "Payslips", icon: IndianRupee },
             { id: "id_card", label: "Virtual ID Card", icon: CreditCard },
-            { id: "officials", label: "Assigned Officials", icon: UserCheck },
+            { id: "officials", label: "Assigned Officials", icon: Shield },
             { id: "profile", label: "My Profile", icon: User },
           ],
         },
@@ -1176,20 +1223,22 @@ export default function App() {
     : effectiveRole === "manager"
     ? [
         {
-          heading: `${profile?.position_label || "Lead"} Desk`,
+          heading: "Overview & Team",
           items: [
             { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
             { id: "manager_team", label: "My Team & Tickets", icon: Users },
           ],
         },
         {
-          heading: "My Workspace",
+          heading: "Attendance & Leave",
           items: [
-            { id: "attendance", label: "Attendance & Calendar", icon: Clock },
-            { id: "tickets", label: "Ticket Request", icon: LifeBuoy },
-            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
-            { id: "meet", label: "Video Meet & Calls", icon: Video },
-            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Inbox },
+            { id: "attendance", label: "Attendance & OT", icon: Clock },
+            { id: "leaves", label: "Leaves", icon: CalendarDays },
+          ],
+        },
+        {
+          heading: "Work & Communication",
+          items: [
             {
               id: "work_logs",
               label: workspace?.stats?.assigned_works_pending
@@ -1197,8 +1246,22 @@ export default function App() {
                 : "Work Logs & Tasks",
               icon: ClipboardList,
             },
-            { id: "leaves", label: "Leaves", icon: CalendarDays },
+            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
+            { id: "meet", label: "Video Meet & Calls", icon: Video },
+            { id: "blogs", label: "Blogs & Highlights", icon: Newspaper },
+            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Bell },
+          ],
+        },
+        {
+          heading: "Support & Payroll",
+          items: [
+            { id: "tickets", label: "Ticket Request", icon: LifeBuoy },
             { id: "payouts", label: "Payouts & Payslips", icon: IndianRupee },
+          ],
+        },
+        {
+          heading: "Identity & Profile",
+          items: [
             { id: "id_card", label: "Virtual ID Card", icon: CreditCard },
             { id: "officials", label: "Assigned Officials", icon: UserCheck },
             { id: "profile", label: "My Profile", icon: User },
@@ -1207,14 +1270,21 @@ export default function App() {
       ]
     : [
         {
-          heading: "Employee Workspace",
+          heading: "Overview",
           items: [
             { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-            { id: "attendance", label: "Attendance & Calendar", icon: Clock },
-            { id: "tickets", label: "Ticket Request", icon: LifeBuoy },
-            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
-            { id: "meet", label: "Video Meet & Calls", icon: Video },
-            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Inbox },
+          ],
+        },
+        {
+          heading: "Attendance & Leave",
+          items: [
+            { id: "attendance", label: "Attendance & OT", icon: Clock },
+            { id: "leaves", label: "My Leaves", icon: CalendarDays },
+          ],
+        },
+        {
+          heading: "Work & Communication",
+          items: [
             {
               id: "work_logs",
               label: workspace?.stats?.assigned_works_pending
@@ -1222,8 +1292,22 @@ export default function App() {
                 : "Work Logs & Tasks",
               icon: ClipboardList,
             },
-            { id: "leaves", label: "Leaves", icon: CalendarDays },
+            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
+            { id: "meet", label: "Video Meet & Calls", icon: Video },
+            { id: "blogs", label: "Blogs & Highlights", icon: Newspaper },
+            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Bell },
+          ],
+        },
+        {
+          heading: "Support & Payroll",
+          items: [
+            { id: "tickets", label: "Ticket Request", icon: LifeBuoy },
             { id: "payouts", label: "Payouts & Payslips", icon: IndianRupee },
+          ],
+        },
+        {
+          heading: "Identity & Profile",
+          items: [
             { id: "id_card", label: "Virtual ID Card", icon: CreditCard },
             { id: "officials", label: "Assigned Officials", icon: UserCheck },
             { id: "profile", label: "My Profile", icon: User },
@@ -1362,7 +1446,7 @@ export default function App() {
               <img
                 src={profile.avatar_url}
                 alt={profile.full_name}
-                className="w-9 h-9 rounded-lg object-cover border border-white/70 dark:border-slate-700 shrink-0"
+                className="w-9 h-9 rounded-lg avatar-hq border border-white/70 dark:border-slate-700 shrink-0"
               />
             ) : (
               <div className="w-9 h-9 rounded-lg bg-brand-600 text-white font-extrabold text-xs flex items-center justify-center shrink-0">
@@ -1590,14 +1674,14 @@ export default function App() {
                       {getGreetingBannerText()} • {motivationalQuote}
                     </p>
                     <h2 className="text-2xl font-extrabold mt-1">
-                      Welcome, {profile?.full_name} 👋
+                      Welcome, {profile?.full_name}
                     </h2>
                   </div>
 
                   <div className="relative flex flex-wrap items-center gap-2 shrink-0">
                     <span className="px-3.5 py-2 rounded-xl bg-white/15 backdrop-blur-md border border-white/25 text-xs font-extrabold inline-flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
-                      Leadership Portal ✨
+                      Leadership Portal
                     </span>
                   </div>
                 </div>
@@ -1787,7 +1871,7 @@ export default function App() {
                                           <img
                                             src={emp.avatar_url}
                                             alt={emp.full_name}
-                                            className="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0"
+                                            className="w-9 h-9 rounded-xl avatar-hq border border-slate-200 shrink-0"
                                           />
                                         ) : (
                                           <div className="w-9 h-9 rounded-xl bg-brand-600 text-white font-extrabold text-[11px] flex items-center justify-center shrink-0">
@@ -1984,8 +2068,16 @@ export default function App() {
                           <strong>
                             {todayAtt?.check_out_at
                               ? formatClockTime(todayAtt.check_out_at)
-                              : formatClockTime(shiftWindow?.end_at, "06:00 PM")}
+                              : formatClockTime(
+                                  shiftWindow?.required_checkout_at || shiftWindow?.end_at,
+                                  "06:00 PM"
+                                )}
                           </strong>
+                          {!todayAtt?.check_out_at && shiftWindow?.late_checkin_minutes > 0 && (
+                            <span className="ml-1.5 text-[10px] text-amber-200 font-bold">
+                              (+{shiftWindow.late_checkin_minutes}m late offset)
+                            </span>
+                          )}
                         </span>
                       </span>
                       {todayAtt?.is_late_checkin && (
@@ -2030,21 +2122,30 @@ export default function App() {
                         {!todayAtt?.check_in_at && !shiftWindow?.shift_ended && shiftWindow?.requires_late_approval && (
                           <button
                             type="button"
-                            disabled={lateApprovalBusy || profile?.is_suspended}
+                            disabled={lateApprovalBusy || profile?.is_suspended || shiftWindow?.late_request_pending}
                             onClick={async () => {
-                              const reason = window.prompt(
-                                "After 9:10 AM requires HR/Manager approval. Enter reason for late check-in:"
-                              );
+                              const isManagerTier = shiftWindow?.late_tier === "manager";
+                              const promptText = isManagerTier
+                                ? "Check-in after 9:30 AM requires your assigned Manager's approval. Enter reason:"
+                                : "Late check-in (9:10 AM – 9:30 AM) requires your assigned HR's approval. Enter reason:";
+                              const reason = window.prompt(promptText);
                               if (!reason || reason.trim().length < 3) return;
                               setLateApprovalBusy(true);
                               try {
+                                const nowD = new Date();
+                                const hhmm = `${String(nowD.getHours()).padStart(2, "0")}:${String(nowD.getMinutes()).padStart(2, "0")}`;
                                 await submitAttendanceRequest(token, {
                                   date: shiftWindow.shift_date,
                                   request_type: "late_checkin",
                                   requested_status: "present",
+                                  requested_check_in: hhmm,
                                   reason: reason.trim(),
                                 });
-                                alert("Late check-in approval request sent to your Manager & HR.");
+                                alert(
+                                  isManagerTier
+                                    ? "Late check-in approval request sent to your assigned Manager."
+                                    : "Late check-in approval request sent to your assigned HR."
+                                );
                                 loadWorkspace(token);
                               } catch (e) {
                                 alert(e.message || "Could not submit late check-in request.");
@@ -2052,9 +2153,17 @@ export default function App() {
                                 setLateApprovalBusy(false);
                               }
                             }}
-                            className="px-4 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm shadow-lg transition disabled:opacity-50"
+                            className="px-4 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm shadow-lg transition disabled:opacity-60"
                           >
-                            {lateApprovalBusy ? "Requesting..." : "⏳ Request Late Check-In Approval"}
+                            {lateApprovalBusy
+                              ? "Requesting..."
+                              : shiftWindow?.late_request_pending
+                              ? shiftWindow?.late_tier === "manager"
+                                ? "⏳ Manager Approval Pending"
+                                : "⏳ HR Approval Pending"
+                              : shiftWindow?.late_tier === "manager"
+                              ? "⏳ Request Manager Late Check-In"
+                              : "⏳ Request HR Late Check-In"}
                           </button>
                         )}
                         {!todayAtt?.check_in_at && !shiftWindow?.shift_ended && !shiftWindow?.requires_late_approval && (
@@ -2075,7 +2184,7 @@ export default function App() {
                               ? "Account Suspended"
                               : shiftWindow?.before_open
                               ? `Opens ${formatClockTime(shiftWindow?.early_open_at)}`
-                              : "🚀 Check In"}
+                              : "Check In"}
                           </button>
                         )}
                         {!todayAtt?.check_in_at && shiftWindow?.shift_ended && (
@@ -2104,14 +2213,54 @@ export default function App() {
                                 <Coffee className="w-4 h-4 text-amber-300" /> Take Break
                               </button>
                             )}
-                            <button
-                              type="button"
-                              disabled={punching}
-                              onClick={() => setConfirmModal("check_out")}
-                              className="px-5 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-white font-extrabold text-sm shadow-lg transition transform active:scale-95 disabled:opacity-50"
-                            >
-                              {punching ? "Checking Out..." : "👋 Check Out"}
-                            </button>
+                            {shiftWindow?.requires_early_checkout_approval ? (
+                              <button
+                                type="button"
+                                disabled={lateApprovalBusy || shiftWindow?.early_checkout_pending}
+                                onClick={async () => {
+                                  const reqTimeStr = formatClockTime(
+                                    shiftWindow?.required_checkout_at || shiftWindow?.end_at,
+                                    "06:00 PM"
+                                  );
+                                  const reason = window.prompt(
+                                    `Your required check-out is ${reqTimeStr}. Early check-out requires your assigned HR's approval. Enter reason:`
+                                  );
+                                  if (!reason || reason.trim().length < 3) return;
+                                  setLateApprovalBusy(true);
+                                  try {
+                                    const nowD = new Date();
+                                    const hhmm = `${String(nowD.getHours()).padStart(2, "0")}:${String(nowD.getMinutes()).padStart(2, "0")}`;
+                                    await submitAttendanceRequest(token, {
+                                      date: shiftWindow.shift_date,
+                                      request_type: "early_checkout",
+                                      requested_status: "half_day",
+                                      requested_check_out: hhmm,
+                                      reason: reason.trim(),
+                                    });
+                                    alert("Early check-out approval request sent to your assigned HR.");
+                                    loadWorkspace(token);
+                                  } catch (e) {
+                                    alert(e.message || "Could not submit early check-out request.");
+                                  } finally {
+                                    setLateApprovalBusy(false);
+                                  }
+                                }}
+                                className="px-4 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-sm shadow-lg transition disabled:opacity-60"
+                              >
+                                {shiftWindow?.early_checkout_pending
+                                  ? "⏳ Early Check-Out Pending (HR)"
+                                  : "⏳ Request Early Check-Out (HR)"}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={punching}
+                                onClick={() => setConfirmModal("check_out")}
+                                className="px-5 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-white font-extrabold text-sm shadow-lg transition transform active:scale-95 disabled:opacity-50"
+                              >
+                                {punching ? "Checking Out..." : "👋 Check Out"}
+                              </button>
+                            )}
                           </>
                         )}
                         {todayAtt?.check_out_at && shiftWindow?.can_checkin_now && (
@@ -2216,7 +2365,7 @@ export default function App() {
                       </div>
                     ))}
                     {(workspace?.tickets || []).length === 0 && (
-                      <p className="text-xs text-slate-400">✨ All clear — no tickets submitted yet.</p>
+                      <p className="text-xs text-slate-400">All clear — no tickets submitted yet.</p>
                     )}
                   </div>
 
@@ -2494,18 +2643,263 @@ export default function App() {
                         </div>
                       </div>
                       {(workspace?.warnings || []).length > 0 && (
-                        <div className="space-y-1.5 pt-1 max-h-40 overflow-y-auto">
-                          {(workspace.warnings || []).slice(0, 5).map((w) => (
+                        <div className="space-y-1.5 pt-1 max-h-48 overflow-y-auto">
+                          {(workspace.warnings || []).slice(0, 8).map((w) => (
                             <div
                               key={w.id}
-                              className="px-3 py-2 rounded-xl bg-rose-50/80 border border-rose-200 text-rose-800 text-[11px]"
+                              className="px-3 py-2 rounded-xl bg-rose-50/80 border border-rose-200 text-rose-800 text-[11px] space-y-0.5"
                             >
-                              <span className="font-bold">{w.date}:</span> {w.message}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[9px] font-extrabold uppercase">
+                                  {w.warning_type_label || w.warning_type}
+                                </span>
+                                <span className="font-mono font-bold">{w.date}</span>
+                              </div>
+                              <div>{w.message}</div>
                             </div>
                           ))}
                         </div>
                       )}
                     </div>
+                  </div>
+                </div>
+
+                {/* Unified Attendance & Overtime (OT) Section */}
+                <div className="grid lg:grid-cols-12 gap-5 items-start">
+                  <form
+                    onSubmit={handleSubmitAttReq}
+                    className="lg:col-span-5 glass-surface rounded-2xl p-4 sm:p-5 space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                          Attendance, OT &amp; Early Check-Out Request
+                        </h3>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Submit regularizations, overtime claims, or early check-out approvals in one place.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Date
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={attReqForm.date}
+                          onChange={(e) =>
+                            setAttReqForm({ ...attReqForm, date: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Request Type
+                        </label>
+                        <select
+                          value={attReqForm.request_type || "regularization"}
+                          onChange={(e) => {
+                            const reqType = e.target.value;
+                            setAttReqForm((f) => ({
+                              ...f,
+                              request_type: reqType,
+                              requested_status:
+                                reqType === "overtime" || reqType === "early_checkout"
+                                  ? "present"
+                                  : f.requested_status,
+                            }));
+                          }}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        >
+                          <option value="regularization">Attendance Regularization</option>
+                          <option value="overtime">Overtime (OT) Claim</option>
+                          <option value="early_checkout">Early Check-Out Approval</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Check-In (24h)
+                        </label>
+                        <input
+                          type="time"
+                          value={attReqForm.requested_check_in}
+                          onChange={(e) =>
+                            setAttReqForm({ ...attReqForm, requested_check_in: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                          Check-Out (24h)
+                        </label>
+                        <input
+                          type="time"
+                          value={attReqForm.requested_check_out}
+                          onChange={(e) =>
+                            setAttReqForm({ ...attReqForm, requested_check_out: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                        Reason / OT Summary
+                      </label>
+                      <textarea
+                        rows={2}
+                        required
+                        value={attReqForm.reason}
+                        onChange={(e) =>
+                          setAttReqForm({ ...attReqForm, reason: e.target.value })
+                        }
+                        placeholder="Explain your regularization, extra OT work, or early check-out reason..."
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingAttReq}
+                      className="w-full sm:w-auto px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold disabled:opacity-60"
+                    >
+                      {savingAttReq ? "Submitting..." : "Submit Attendance / OT Request"}
+                    </button>
+
+                    {(workspace?.attendance_requests || []).length > 0 && (
+                      <div className="pt-3 border-t border-slate-200 dark:border-slate-700 space-y-2">
+                        <div className="text-[11px] font-extrabold uppercase text-slate-500">
+                          Recent Requests
+                        </div>
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                          {(workspace.attendance_requests || []).slice(0, 8).map((rq) => (
+                            <div
+                              key={rq.id}
+                              className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-900 dark:text-white truncate">
+                                  {rq.date} • {rq.request_type_label || rq.request_type}
+                                </div>
+                                <div className="text-[11px] text-slate-500 truncate">
+                                  {rq.reason || "—"}
+                                </div>
+                              </div>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${
+                                  rq.status === "approved"
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : rq.status === "rejected"
+                                    ? "bg-rose-100 text-rose-800"
+                                    : "bg-amber-100 text-amber-800"
+                                }`}
+                              >
+                                {rq.status}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </form>
+
+                  <div className="lg:col-span-7 glass-surface rounded-2xl p-4 sm:p-5 space-y-3 overflow-x-auto">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                          Attendance &amp; Overtime (OT) Log
+                        </h3>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Every shift record alongside candidate/approved OT hours and HR updates.
+                        </p>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-full bg-brand-50 border border-brand-200 text-brand-700 text-[10px] font-extrabold">
+                        Approved OT: {monthCal?.summary?.overtime_approved_hours ?? 0}h
+                      </span>
+                    </div>
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="border-b border-slate-200 dark:border-slate-700 text-[10px] uppercase text-slate-500">
+                        <tr>
+                          <th className="py-2 pr-2">Date</th>
+                          <th className="py-2 px-2">Status</th>
+                          <th className="py-2 px-2">In / Out</th>
+                          <th className="py-2 px-2">Work</th>
+                          <th className="py-2 px-2">Overtime (OT)</th>
+                          <th className="py-2 pl-2">HR / Note</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {(workspace?.attendance_records || []).length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="py-6 text-center text-slate-400">
+                              No attendance or OT records logged yet.
+                            </td>
+                          </tr>
+                        ) : (
+                          (workspace?.attendance_records || []).slice(0, 31).map((rec) => {
+                            const fmtT = (iso) =>
+                              iso
+                                ? new Date(iso).toLocaleTimeString([], {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })
+                                : "—";
+                            return (
+                              <tr key={rec.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                                <td className="py-2 pr-2 font-mono font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                                  {rec.date}
+                                </td>
+                                <td className="py-2 px-2">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      rec.status === "present" || rec.status === "wfh"
+                                        ? "bg-emerald-50 text-emerald-700"
+                                        : rec.status === "half_day"
+                                        ? "bg-amber-50 text-amber-700"
+                                        : rec.status === "on_leave"
+                                        ? "bg-purple-50 text-purple-700"
+                                        : "bg-rose-50 text-rose-700"
+                                    }`}
+                                  >
+                                    {rec.status_label || rec.status}
+                                  </span>
+                                </td>
+                                <td className="py-2 px-2 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                                  {fmtT(rec.check_in_at)} – {fmtT(rec.check_out_at)}
+                                </td>
+                                <td className="py-2 px-2 font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                                  {Number(rec.hours_worked || 0).toFixed(2)}h
+                                  {rec.total_break_minutes ? (
+                                    <span className="text-[10px] text-slate-400 font-normal">
+                                      {" "}({rec.total_break_minutes}m)
+                                    </span>
+                                  ) : null}
+                                </td>
+                                <td className="py-2 px-2 whitespace-nowrap">
+                                  {rec.overtime_approved && Number(rec.overtime_approved_hours || 0) > 0 ? (
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-extrabold">
+                                      +{Number(rec.overtime_approved_hours).toFixed(2)}h Approved
+                                    </span>
+                                  ) : Number(rec.overtime_candidate_hours || 0) > 0 ? (
+                                    <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 font-bold">
+                                      +{Number(rec.overtime_candidate_hours).toFixed(2)}h Pending
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">—</span>
+                                  )}
+                                </td>
+                                <td className="py-2 pl-2 text-slate-500 dark:text-slate-400 max-w-[180px] truncate">
+                                  {rec.hr_override_note || rec.overtime_note || "—"}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               </div>
@@ -2749,247 +3143,17 @@ export default function App() {
             )}
 
             {resolvedTab === "profile" && (
-              <div className="grid lg:grid-cols-12 gap-5 items-start">
-                <form
-                  onSubmit={handleSaveProfile}
-                  className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 shadow-card space-y-4 text-xs"
-                >
-                  <div className="flex items-center gap-4 pb-4 border-b border-slate-100">
-                    <label className="relative cursor-pointer group shrink-0">
-                      <div className="w-20 h-20 rounded-2xl overflow-hidden border-2 border-brand-200 bg-brand-50 flex items-center justify-center text-xl font-extrabold text-brand-700">
-                        {avatarUpload ? (
-                          <img
-                            src={URL.createObjectURL(avatarUpload)}
-                            alt="Preview"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : profile?.avatar_url ? (
-                          <img
-                            src={profile.avatar_url}
-                            alt={profile.full_name}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          (profile?.full_name || "GB").slice(0, 2).toUpperCase()
-                        )}
-                      </div>
-                      <span className="absolute -bottom-1 -right-1 p-1.5 rounded-lg bg-brand-600 text-white shadow">
-                        <Camera className="w-3.5 h-3.5" />
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => setAvatarUpload(e.target.files?.[0] || null)}
-                      />
-                    </label>
-                    <div>
-                      <h2 className="text-base font-extrabold text-slate-900">
-                        {profile?.full_name}
-                      </h2>
-                      <div className="text-brand-700 font-bold">{profile?.designation}</div>
-                      <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
-                        {profile?.employee_code} • {profile?.employment_type_label} • {profile?.shift_label}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-semibold text-[11px]">
-                    HR Governance Rule: Any changes to your phone, addresses, emergency contact, blood group, or official ID photo require verification and approval from your Assigned HR ({profile?.assigned_hr_name || "HR Desk"}).
-                  </div>
-
-                  {profileNotice && (
-                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
-                      {profileNotice}
-                    </div>
-                  )}
-
-                  <div className="grid sm:grid-cols-2 gap-3.5">
-                    <div>
-                      <label className="block font-semibold text-slate-600 mb-1">Work Email (Locked)</label>
-                      <input
-                        type="text"
-                        disabled
-                        value={profile?.email || ""}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Alternate Phone</label>
-                      <input
-                        type="text"
-                        value={profileForm.alternate_phone}
-                        onChange={(e) =>
-                          setProfileForm({ ...profileForm, alternate_phone: e.target.value })
-                        }
-                        placeholder="Alternate contact number"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Primary Phone</label>
-                      <input
-                        type="text"
-                        value={profileForm.phone}
-                        onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Blood Group</label>
-                      <input
-                        type="text"
-                        value={profileForm.blood_group}
-                        onChange={(e) =>
-                          setProfileForm({ ...profileForm, blood_group: e.target.value })
-                        }
-                        placeholder="O+, A+, B+"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block font-semibold text-slate-700 mb-1">Emergency Contact</label>
-                      <input
-                        type="text"
-                        value={profileForm.emergency_contact}
-                        onChange={(e) =>
-                          setProfileForm({ ...profileForm, emergency_contact: e.target.value })
-                        }
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block font-semibold text-slate-700 mb-1">Present Address</label>
-                      <textarea
-                        rows={2}
-                        value={profileForm.address}
-                        onChange={(e) => setProfileForm({ ...profileForm, address: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block font-semibold text-slate-700 mb-1">Permanent Address</label>
-                      <textarea
-                        rows={2}
-                        value={profileForm.permanent_address}
-                        onChange={(e) =>
-                          setProfileForm({ ...profileForm, permanent_address: e.target.value })
-                        }
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block font-semibold text-slate-700 mb-1">
-                        Reason for Update (Sent to HR)
-                      </label>
-                      <input
-                        type="text"
-                        value={profileForm.reason}
-                        onChange={(e) => setProfileForm({ ...profileForm, reason: e.target.value })}
-                        placeholder="e.g. Updated residential address / new official headshot"
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={savingProfile}
-                    className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold"
-                  >
-                    {savingProfile ? "Submitting Request..." : "Submit Changes for HR Approval"}
-                  </button>
-                </form>
-
-                {/* Pending Profile Requests + Qualification & Verified Docs Panel */}
-                <div className="lg:col-span-5 space-y-5 text-xs">
-                  {(workspace?.pending_profile_requests || []).length > 0 && (
-                    <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-card space-y-3">
-                      <div className="font-extrabold text-sm text-slate-900">
-                        Profile &amp; Photo Change Requests
-                      </div>
-                      <div className="space-y-2.5">
-                        {workspace.pending_profile_requests.map((pr) => (
-                          <div
-                            key={pr.id}
-                            className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-slate-800">
-                                {pr.reason || "Profile / Photo Change"}
-                              </span>
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                                  pr.status === "approved"
-                                    ? "bg-emerald-50 text-emerald-700"
-                                    : pr.status === "rejected"
-                                    ? "bg-rose-50 text-rose-700"
-                                    : "bg-amber-50 text-amber-800"
-                                }`}
-                              >
-                                {pr.status}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-slate-500">
-                              Fields:{" "}
-                              {Object.keys(pr.requested_data || {})
-                                .map((k) => k.replace(/_/g, " "))
-                                .join(", ") || "Photo Update"}
-                              {pr.requested_avatar_url ? " + Photo" : ""}
-                            </div>
-                            {pr.review_note && (
-                              <div className="text-[11px] text-indigo-700 font-semibold">
-                                HR Note: {pr.review_note}
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-card space-y-4">
-                  <div className="flex items-center gap-2 font-extrabold text-sm text-slate-900">
-                    <GraduationCap className="w-4 h-4 text-brand-600" />
-                    Education & Verification Records
-                  </div>
-                  {profile?.education_details?.course ? (
-                    <div className="space-y-2 bg-slate-50 p-4 rounded-xl border border-slate-200">
-                      <div>
-                        <span className="text-slate-400">Course & Specialization:</span>
-                        <div className="font-bold text-slate-900">
-                          {profile.education_details.course} ({profile.education_details.specialization})
-                        </div>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">University / Institute:</span>
-                        <div className="font-semibold text-slate-800">
-                          {profile.education_details.university_name} — {profile.education_details.institute_name}
-                        </div>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">Duration & Status:</span>
-                        <div className="font-semibold text-slate-800">
-                          {profile.education_details.starting_year} – {profile.education_details.passing_year} ({profile.education_details.course_status === "pursuing" ? "Currently Studying" : "Completed"})
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-slate-400">Education details verified on file.</p>
-                  )}
-
-                  {profile?.certificate_url && (
-                    <a
-                      href={profile.certificate_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="w-full py-2.5 px-4 rounded-xl border border-brand-200 bg-brand-50 text-brand-700 font-bold inline-flex items-center justify-center gap-2 hover:bg-brand-100"
-                    >
-                      View Uploaded Marksheet / Certificate <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                  </div>
-                </div>
-              </div>
+              <ProfilePage
+                profile={profile}
+                workspace={workspace}
+                profileForm={profileForm}
+                setProfileForm={setProfileForm}
+                avatarUpload={avatarUpload}
+                setAvatarUpload={setAvatarUpload}
+                savingProfile={savingProfile}
+                profileNotice={profileNotice}
+                onSaveProfile={handleSaveProfile}
+              />
             )}
 
             {resolvedTab === "tickets" && (
@@ -3044,6 +3208,14 @@ export default function App() {
                   }
                 }}
                 onJoinCall={(call) => openCallExperience(call)}
+              />
+            )}
+
+            {resolvedTab === "blogs" && (
+              <BlogsPage
+                token={token}
+                profile={profile}
+                effectiveRole={effectiveRole}
               />
             )}
 
@@ -3102,7 +3274,7 @@ export default function App() {
                               <img
                                 src={off.avatar_url}
                                 alt={off.full_name}
-                                className="w-14 h-14 rounded-2xl object-cover border border-white/80 dark:border-slate-700 shrink-0 shadow-sm"
+                                className="w-14 h-14 rounded-2xl avatar-hq border border-white/80 dark:border-slate-700 shrink-0 shadow-sm"
                               />
                             ) : (
                               <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-brand-600 to-indigo-600 text-white font-extrabold text-base flex items-center justify-center shrink-0 shadow-sm">
@@ -3180,7 +3352,7 @@ export default function App() {
                     download="GramBasket-Employee.apk"
                     className="font-bold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center gap-1"
                   >
-                    📱 Android App (.apk)
+                    <Smartphone className="w-3.5 h-3.5" /> Android App (.apk)
                   </a>
                   <span>•</span>
                   <a
@@ -3188,7 +3360,7 @@ export default function App() {
                     download="GramBasket-Employee-Setup.exe"
                     className="font-bold text-brand-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1"
                   >
-                    💻 Windows Installer (.exe)
+                    <Monitor className="w-3.5 h-3.5" /> Windows Installer (.exe)
                   </a>
                   <span>•</span>
                   <span>

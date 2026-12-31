@@ -1,6 +1,6 @@
 const rawBase = (import.meta.env.VITE_API_BASE || "/api/v1").trim();
 const desktopFallback = (
-  import.meta.env.VITE_DESKTOP_API_BASE || "http://127.0.0.1:8001/api/v1"
+  import.meta.env.VITE_DESKTOP_API_BASE || "https://employee-api.grambasket.in/api/v1"
 ).trim();
 const envPublicUrl = (import.meta.env.VITE_PUBLIC_APP_URL || "").trim().replace(/\/+$/, "");
 

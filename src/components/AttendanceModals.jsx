@@ -1,11 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { Check, Coffee, Cookie, Sparkles, UtensilsCrossed, X } from "lucide-react";
+import { ArrowRight, Check, Coffee, Cookie, LogIn, LogOut, RotateCcw, Sparkles, UtensilsCrossed, X } from "lucide-react";
 
 const BREAK_OPTIONS = [
   {
     id: "lunch",
     label: "Lunch Break",
-    emoji: "🍱",
     subtitle: "Refuel with a proper meal",
     icon: UtensilsCrossed,
     accent: "from-amber-500/20 to-orange-500/20 border-amber-400/40 text-amber-700 dark:text-amber-300",
@@ -13,7 +12,6 @@ const BREAK_OPTIONS = [
   {
     id: "tea",
     label: "Tea / Coffee",
-    emoji: "☕",
     subtitle: "Quick warm beverage recharge",
     icon: Coffee,
     accent: "from-emerald-500/20 to-teal-500/20 border-emerald-400/40 text-emerald-700 dark:text-emerald-300",
@@ -21,7 +19,6 @@ const BREAK_OPTIONS = [
   {
     id: "snack",
     label: "Snack Break",
-    emoji: "🍪",
     subtitle: "Short energy boost bite",
     icon: Cookie,
     accent: "from-pink-500/20 to-rose-500/20 border-pink-400/40 text-pink-700 dark:text-pink-300",
@@ -29,7 +26,6 @@ const BREAK_OPTIONS = [
   {
     id: "custom",
     label: "Custom Break",
-    emoji: "✨",
     subtitle: "Specify your own short break",
     icon: Sparkles,
     accent: "from-indigo-500/20 to-violet-500/20 border-indigo-400/40 text-indigo-700 dark:text-indigo-300",
@@ -160,7 +156,13 @@ export function AttendanceConfirmModal({
                 : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-400/30"
             }`}
           >
-            {isOut ? "👋 Ready to Wrap Up?" : isReCheckIn ? "🔄 Resume Your Shift" : "🚀 Start Your Shift"}
+            {isOut ? (
+              <><LogOut className="w-3.5 h-3.5" /> Ready to Wrap Up?</>
+            ) : isReCheckIn ? (
+              <><RotateCcw className="w-3.5 h-3.5" /> Resume Your Shift</>
+            ) : (
+              <><LogIn className="w-3.5 h-3.5" /> Start Your Shift</>
+            )}
           </span>
 
           <h3 className="text-xl font-extrabold tracking-tight">
@@ -272,7 +274,7 @@ export function BreakPickerModal({
 
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-400/30">
-            ☕ Take a Breather
+            <Coffee className="w-3.5 h-3.5" /> Take a Breather
           </div>
           <h3 className="text-xl font-extrabold tracking-tight pt-1">Choose Break Type</h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -302,8 +304,9 @@ export function BreakPickerModal({
                   </span>
                 )}
                 <div className="flex items-center gap-2">
-                  <span className="text-lg">{opt.emoji}</span>
-                  <Icon className="w-4 h-4 opacity-80" />
+                  <div className="w-8 h-8 rounded-xl bg-white/70 dark:bg-slate-900/60 flex items-center justify-center">
+                    <Icon className="w-4 h-4 opacity-90" />
+                  </div>
                 </div>
                 <p className="mt-2 font-bold text-sm">{opt.label}</p>
                 <p className="text-[11px] opacity-75 leading-snug mt-0.5">{opt.subtitle}</p>

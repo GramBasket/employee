@@ -1,7 +1,7 @@
 {
   "name": "gbt-employee",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "GramBasket Employee & HR Workspace Desktop App",
   "author": "GramBasket Private Limited",
   "type": "module",
@@ -44,6 +44,9 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
+      "allowElevation": true,
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
       "runAfterFinish": true,
       "installerIcon": "electron/icon.ico",
       "uninstallerIcon": "electron/icon.ico",

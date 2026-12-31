@@ -939,6 +939,22 @@ export async function managerUnsuspendEmployee(token, pk, note = "") {
   return data;
 }
 
+export async function managerRemoveWarning(token, warningId, note = "") {
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/manager/warnings/${warningId}/remove/`,
+    {
+      method: "POST",
+      token,
+      bodyObj: { note },
+      encryptRequest: true,
+      encryptResponse: true,
+      apiBase: API_BASE,
+    }
+  );
+  if (!ok) throw apiErr(data.detail || "Could not remove employee warning.", status);
+  return data;
+}
+
 export async function fetchChatDirectory(token, q = "") {
   const qs = q ? `?q=${encodeURIComponent(q)}` : "";
   const { ok, status, data } = await secureRequest(`${API_BASE}/employees/chat/directory/${qs}`, {
@@ -1131,4 +1147,56 @@ export async function actOnCallSession(token, callId, action, extra = {}) {
   );
   if (!ok) throw apiErr(data.detail || "Could not update call.", status);
   return data.call;
+}
+
+export async function fetchBlogPosts(token, { platform = "all", q = "" } = {}) {
+  const qs = new URLSearchParams();
+  if (platform && platform !== "all") qs.set("platform", platform);
+  if (q && q.trim()) qs.set("q", q.trim());
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/blogs/${suffix}`, {
+    token,
+    encryptResponse: true,
+    apiBase: API_BASE,
+    dedupe: false,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not load blog posts.", status);
+  return data.posts || [];
+}
+
+export async function createBlogPost(token, payload) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/blogs/`, {
+    method: "POST",
+    token,
+    bodyObj: payload,
+    encryptRequest: true,
+    encryptResponse: true,
+    apiBase: API_BASE,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not create blog post.", status);
+  return data.post;
+}
+
+export async function updateBlogPost(token, pk, payload) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/blogs/${pk}/`, {
+    method: "PATCH",
+    token,
+    bodyObj: payload,
+    encryptRequest: true,
+    encryptResponse: true,
+    apiBase: API_BASE,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not update blog post.", status);
+  return data.post;
+}
+
+export async function deleteBlogPost(token, pk) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/blogs/${pk}/`, {
+    method: "DELETE",
+    token,
+    encryptResponse: true,
+    apiBase: API_BASE,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not delete blog post.", status);
+  return true;
 }

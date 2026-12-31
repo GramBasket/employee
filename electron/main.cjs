@@ -1,5 +1,7 @@
-const { app, BrowserWindow, Notification, desktopCapturer, ipcMain, screen, session, shell } = require("electron");
+const { app, BrowserWindow, nativeImage, Notification, desktopCapturer, ipcMain, screen, session, shell } = require("electron");
 const http = require("http");
+const https = require("https");
+const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
@@ -13,6 +15,8 @@ app.setName("GramBasket Employee");
 if (process.platform === "win32") {
   app.setAppUserModelId("com.grambasket.employee");
 }
+// Ensure notification chimes and call ringtones always play immediately on PC even before user clicks
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -394,6 +398,27 @@ ipcMain.on("gbt:clear-auth", () => {
   writeAuthStateFile({});
 });
 
+ipcMain.on("gbt:set-badge", (_evt, payload) => {
+  try {
+    const count = Math.max(0, parseInt(payload?.count || 0, 10) || 0);
+    if (typeof app.setBadgeCount === "function") {
+      app.setBadgeCount(count);
+    }
+    if (mainWindow && !mainWindow.isDestroyed() && typeof mainWindow.setOverlayIcon === "function") {
+      if (count > 0 && payload?.dataUrl) {
+        const img = nativeImage.createFromDataURL(payload.dataUrl);
+        if (!img.isEmpty()) {
+          mainWindow.setOverlayIcon(img, `${count} unread notification${count === 1 ? "" : "s"}`);
+          return;
+        }
+      }
+      mainWindow.setOverlayIcon(null, "");
+    }
+  } catch {
+    // ignore badge overlay error
+  }
+});
+
 ipcMain.on("gbt:notify", (_evt, payload) => {
   try {
     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) {
@@ -425,7 +450,101 @@ ipcMain.on("gbt:notify", (_evt, payload) => {
   }
 });
 
+function cleanupOldWindowsInstallers(keepPath = "") {
+  try {
+    const updatesDir = path.join(app.getPath("userData"), "updates");
+    if (fs.existsSync(updatesDir)) {
+      for (const entry of fs.readdirSync(updatesDir)) {
+        const full = path.join(updatesDir, entry);
+        if (full !== keepPath && /\.exe$/i.test(entry)) {
+          try {
+            fs.unlinkSync(full);
+          } catch {
+            // ignore locked file
+          }
+        }
+      }
+    }
+    const downloadsDir = app.getPath("downloads");
+    if (downloadsDir && fs.existsSync(downloadsDir)) {
+      for (const entry of fs.readdirSync(downloadsDir)) {
+        if (/^GramBasket-Employee-Setup.*\.exe$/i.test(entry)) {
+          const full = path.join(downloadsDir, entry);
+          if (full !== keepPath) {
+            try {
+              fs.unlinkSync(full);
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore cleanup error
+  }
+}
+
+function downloadFileWithRedirects(targetUrl, destPath, redirectsLeft = 5) {
+  return new Promise((resolve, reject) => {
+    const mod = targetUrl.startsWith("https://") ? https : http;
+    const req = mod.get(targetUrl, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
+        res.resume();
+        const nextUrl = new URL(res.headers.location, targetUrl).toString();
+        downloadFileWithRedirects(nextUrl, destPath, redirectsLeft - 1).then(resolve).catch(reject);
+        return;
+      }
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        res.resume();
+        reject(new Error(`Download failed (${res.statusCode})`));
+        return;
+      }
+      const out = fs.createWriteStream(destPath);
+      res.pipe(out);
+      out.on("finish", () => {
+        out.close(() => resolve(destPath));
+      });
+      out.on("error", (err) => {
+        try {
+          fs.unlinkSync(destPath);
+        } catch {}
+        reject(err);
+      });
+    });
+    req.on("error", reject);
+  });
+}
+
+ipcMain.handle("gbt:install-update", async (_evt, payload) => {
+  const url = String(payload?.downloadUrl || "").trim();
+  const safeVer = String(payload?.version || "latest").replace(/[^a-zA-Z0-9._-]/g, "");
+  if (!url || (!url.startsWith("https://") && !url.startsWith("http://"))) {
+    return { ok: false, error: "Invalid installer URL." };
+  }
+  try {
+    const updatesDir = path.join(app.getPath("userData"), "updates");
+    fs.mkdirSync(updatesDir, { recursive: true });
+    cleanupOldWindowsInstallers();
+    const installerPath = path.join(updatesDir, `GramBasket-Employee-Setup-${safeVer}.exe`);
+    await downloadFileWithRedirects(url, installerPath);
+    // Launch installer detached so NSIS replaces old installation & deletes old version cleanly
+    const child = spawn(installerPath, [], {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.unref();
+    setTimeout(() => {
+      app.quit();
+    }, 600);
+    return { ok: true, installerPath };
+  } catch (err) {
+    return { ok: false, error: err?.message || "Update download failed." };
+  }
+});
+
 app.whenReady().then(() => {
+  cleanupOldWindowsInstallers();
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

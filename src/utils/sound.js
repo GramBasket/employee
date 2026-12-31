@@ -23,6 +23,21 @@ function getAudioContext() {
   return audioCtx;
 }
 
+if (typeof window !== "undefined") {
+  const unlockAudio = () => {
+    try {
+      const ctx = getAudioContext();
+      if (ctx && ctx.state === "suspended") {
+        ctx.resume().catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+  };
+  window.addEventListener("pointerdown", unlockAudio, { once: true, passive: true });
+  window.addEventListener("keydown", unlockAudio, { once: true, passive: true });
+}
+
 export function isSoundEnabled() {
   try {
     const val = localStorage.getItem(SOUND_KEY);
@@ -113,7 +128,21 @@ export function startIncomingCallRingtone(callType = "video", sinkId = "") {
   if (!isSoundEnabled()) return;
   const isVideo = callType === "video";
   const file = isVideo ? "gbt_video_ring.wav" : "gbt_voice_ring.wav";
-  const repeatMs = isVideo ? 2150 : 2000;
+  const repeatMs = isVideo ? 1900 : 1800;
+
+  const playLoudSynthFallback = () => {
+    // Rich, loud multi-tone caller tune so incoming calls are unmistakable even if WAV is blocked
+    if (isVideo) {
+      playTone(587.33, 0.24, "triangle", 0.24, 0.0);
+      playTone(783.99, 0.24, "triangle", 0.24, 0.14);
+      playTone(987.77, 0.28, "triangle", 0.26, 0.28);
+      playTone(1174.66, 0.42, "triangle", 0.28, 0.44);
+    } else {
+      playTone(440.0, 0.26, "triangle", 0.25, 0.0);
+      playTone(554.37, 0.26, "triangle", 0.25, 0.18);
+      playTone(659.25, 0.36, "triangle", 0.26, 0.38);
+    }
+  };
 
   const playOnce = () => {
     try {
@@ -125,20 +154,10 @@ export function startIncomingCallRingtone(callType = "video", sinkId = "") {
       }
       const p = audio.play();
       if (p && typeof p.catch === "function") {
-        p.catch(() => {
-          if (isVideo) {
-            playTone(523.25, 0.22, "sine", 0.05, 0);
-            playTone(659.25, 0.22, "sine", 0.05, 0.14);
-            playTone(783.99, 0.26, "sine", 0.05, 0.28);
-            playTone(1046.5, 0.38, "sine", 0.055, 0.42);
-          } else {
-            playTone(440.0, 0.22, "sine", 0.05, 0.02);
-            playTone(554.37, 0.22, "sine", 0.05, 0.36);
-          }
-        });
+        p.catch(playLoudSynthFallback);
       }
     } catch {
-      // ignore
+      playLoudSynthFallback();
     }
   };
   playOnce();

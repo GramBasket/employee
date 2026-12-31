@@ -1075,7 +1075,11 @@ export default function ChatPage({
                           <div className="text-center py-1">
                             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-200/60 dark:bg-slate-800/80 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
                               {m.message_type === "call_event" &&
-                                (cleanSystemText.toLowerCase().includes("video") ? "📹" : "📞")}
+                                (cleanSystemText.toLowerCase().includes("video") ? (
+                                  <Video className="w-3 h-3 text-indigo-500" />
+                                ) : (
+                                  <Phone className="w-3 h-3 text-emerald-500" />
+                                ))}
                               {cleanSystemText}
                             </span>
                           </div>

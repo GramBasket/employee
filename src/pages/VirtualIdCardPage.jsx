@@ -6,6 +6,7 @@ import { buildVerifyUrl, generateBrandedVerifyQrDataUrl } from "../utils/qrWithL
 export default function VirtualIdCardPage({ profile, token = "" }) {
   const [downloading, setDownloading] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState("");
+  const [photoZoom, setPhotoZoom] = useState(false);
 
   const initials = useMemo(() => {
     const parts = String(profile?.full_name || "GB").trim().split(/\s+/);
@@ -87,17 +88,22 @@ export default function VirtualIdCardPage({ profile, token = "" }) {
 
         <div className="p-6 space-y-5">
           <div className="flex items-center gap-4">
-            <div className="w-24 h-24 rounded-2xl shrink-0 overflow-hidden border-4 border-brand-100 bg-brand-600 text-white flex items-center justify-center text-2xl font-extrabold shadow-md">
+            <button
+              type="button"
+              onClick={() => profile?.avatar_url && setPhotoZoom(true)}
+              title={profile?.avatar_url ? "Click to view full quality photo" : profile?.full_name}
+              className="w-24 h-24 rounded-2xl shrink-0 overflow-hidden border-4 border-brand-100 bg-brand-600 text-white flex items-center justify-center text-2xl font-extrabold shadow-md"
+            >
               {profile?.avatar_url ? (
                 <img
                   src={profile.avatar_url}
                   alt={profile.full_name}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full avatar-hq"
                 />
               ) : (
                 initials
               )}
-            </div>
+            </button>
             <div className="min-w-0">
               <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold uppercase mb-1">
                 <ShieldCheck className="w-3 h-3" />
@@ -192,6 +198,37 @@ export default function VirtualIdCardPage({ profile, token = "" }) {
           <span className="text-emerald-400 font-bold">{profile?.employee_code}</span>
         </div>
       </div>
+
+      {photoZoom && profile?.avatar_url && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+          onClick={() => setPhotoZoom(false)}
+        >
+          <div
+            className="relative max-w-lg w-full bg-white rounded-3xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={profile.avatar_url}
+              alt={profile.full_name}
+              className="w-full max-h-[75vh] object-contain bg-slate-950"
+            />
+            <div className="p-3.5 flex items-center justify-between text-xs bg-white">
+              <div>
+                <div className="font-extrabold text-slate-900">{profile.full_name}</div>
+                <div className="font-mono text-brand-700">{profile.employee_code}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoZoom(false)}
+                className="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white font-bold"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

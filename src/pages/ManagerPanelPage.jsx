@@ -8,12 +8,14 @@ import {
   Loader2,
   MessageSquare,
   ShieldCheck,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
 import {
   decideTicket,
   managerFetchWorkspace,
+  managerRemoveWarning,
   managerReviewAttendanceRequest,
   managerReviewLeave,
   managerUnsuspendEmployee,
@@ -90,7 +92,26 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
   const pendingLateReqs = data?.pending_late_requests || [];
   const suspendedTeam = team.filter((m) => m.is_suspended);
   const workLogs = data?.team_work_logs || [];
+  const teamWarnings = data?.team_warnings || [];
+  const teamWarningSummary = data?.team_warning_type_summary || [];
   const pendingForManager = leaveReviews.filter((l) => l.workflow_stage === "manager_review");
+
+  const handleRemoveWarning = async (w) => {
+    const reason = window.prompt(
+      `Remove '${w.warning_type_label}' warning for ${w.employee_name} (${w.date})? Add an optional note:`,
+      "Cleared by Manager after review"
+    );
+    if (reason === null) return;
+    try {
+      await managerRemoveWarning(token, w.id, reason);
+      setData((prev) => ({
+        ...prev,
+        team_warnings: (prev?.team_warnings || []).filter((x) => x.id !== w.id),
+      }));
+    } catch (err) {
+      alert(err.message || "Could not remove warning.");
+    }
+  };
 
   const handleLateReqDecision = async (reqId, decisionChoice) => {
     try {
@@ -429,6 +450,73 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
         </div>
       </div>
 
+      {/* Team Discipline & Warnings Breakdown (Manager Can Remove Individual Warnings) */}
+      <div className="bg-white rounded-2xl border border-rose-200 shadow-card overflow-hidden">
+        <div className="px-5 py-4 border-b border-rose-100 bg-rose-50/40 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600" />
+              Team Warnings &amp; Warning Types ({teamWarnings.length})
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Breakdown by warning category (Late Check-In, Missing Work Report, Break Violation, Manual). Managers can clear any team warning here.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {teamWarningSummary.map((s) => (
+              <span
+                key={s.warning_type}
+                className="px-2.5 py-1 rounded-full bg-white border border-rose-200 text-[10px] font-bold text-slate-700"
+              >
+                {s.label}: <strong className="text-rose-600">{s.count}</strong>
+              </span>
+            ))}
+          </div>
+        </div>
+        {teamWarnings.length === 0 ? (
+          <div className="p-6 text-center text-slate-400">
+            No active discipline warnings across your team.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+            {teamWarnings.map((w) => (
+              <div key={w.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-900">
+                      {w.employee_name} ({w.employee_code})
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
+                        w.warning_type === "late_checkin"
+                          ? "bg-rose-100 text-rose-800"
+                          : w.warning_type === "break_violation"
+                          ? "bg-amber-100 text-amber-800"
+                          : w.warning_type === "missing_work_report"
+                          ? "bg-indigo-100 text-indigo-800"
+                          : "bg-slate-200 text-slate-800"
+                      }`}
+                    >
+                      {w.warning_type_label || w.warning_type}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500">{w.date}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-600">{w.message}</div>
+                  <div className="text-[10px] text-slate-400">Issued by: {w.issued_by}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleRemoveWarning(w)}
+                  className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 font-bold text-[11px] inline-flex items-center gap-1 shrink-0 transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Remove Warning
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Team Members & Today Attendance */}
       <div className="grid lg:grid-cols-2 gap-5">
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-card space-y-3">
@@ -449,6 +537,18 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
                   <div className="text-[11px] text-slate-500">
                     {m.position_label} • {m.designation}
                   </div>
+                  {m.total_warnings > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {Object.entries(m.warning_type_counts || {}).map(([wt, cnt]) => (
+                        <span
+                          key={wt}
+                          className="px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[9px] font-bold text-rose-700"
+                        >
+                          {wt.replace(/_/g, " ")}: {cnt}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 font-bold text-[10px] text-slate-600">
                   {m.work_mode_label}
