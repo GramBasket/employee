@@ -12,6 +12,7 @@ import {
   BadgeCheck,
   Bell,
   Building2,
+  Calendar,
   CalendarDays,
   Camera,
   CheckCircle2,
@@ -34,7 +35,6 @@ import {
   LogOut,
   Mail,
   Menu,
-  MessageSquare,
   Monitor,
   Newspaper,
   PanelLeftClose,
@@ -48,20 +48,17 @@ import {
   UserCheck,
   UserPlus,
   Users,
-  Video,
   X,
 } from "lucide-react";
 import {
-  actOnCallSession,
   applyLeave,
   detectClientDeviceType,
   fetchAttendanceMonth,
   fetchEmployeeWorkspace,
+  markNotificationsRead,
   punchAttendance,
-  startCallSession,
   submitAttendanceRequest,
   updateMyProfile,
-  updatePresenceStatus,
 } from "./services/api";
 import { downloadOfficialPayslipPdf } from "./utils/pdfGenerators";
 import { checkAppUpdate, getAppDownloadUrl } from "./utils/appVersion";
@@ -82,7 +79,7 @@ import {
   TOKEN_KEY,
   PROFILE_HINT_KEY,
 } from "./utils/sessionLock";
-import { playEmployeeNotificationChime, stopIncomingCallRingtone } from "./utils/sound";
+import { playEmployeeNotificationChime } from "./utils/sound";
 import { createEmployeeSocket } from "./utils/wsClient";
 import LoginPage from "./pages/LoginPage";
 import ThemeToggle from "./components/ThemeToggle";
@@ -90,7 +87,6 @@ import AndroidBottomNav from "./components/AndroidBottomNav";
 import AppUpdateBanner from "./components/AppUpdateBanner";
 import MfaUnlockModal from "./components/MfaUnlockModal";
 import { AttendanceConfirmModal, BreakPickerModal } from "./components/AttendanceModals";
-import CallOverlay from "./components/CallOverlay";
 import EmployeeDetailModal, {
   formatTimeShort,
   getLiveStatusBadgeStyle,
@@ -103,85 +99,35 @@ import HRPanelPage from "./pages/HRPanelPage";
 import ManagerPanelPage from "./pages/ManagerPanelPage";
 import TicketsPage from "./pages/TicketsPage";
 import InboxPage from "./pages/InboxPage";
+import MailPage from "./pages/MailPage";
 import WorkLogsPage from "./pages/WorkLogsPage";
-import ChatPage, { PRESENCE_META, PresenceDot } from "./pages/ChatPage";
-import MeetPage from "./pages/MeetPage";
 import BlogsPage from "./pages/BlogsPage";
 import ProfilePage from "./pages/ProfilePage";
+import LeavesHolidaysPage from "./pages/LeavesHolidaysPage";
+import CalendarPage from "./pages/CalendarPage";
+import {
+  showPlatformAlert,
+  showPlatformPrompt,
+  showPlatformToast,
+} from "./components/PlatformDialog";
 
 const SIDEBAR_COLLAPSED_KEY = "gbt_employee_sidebar_collapsed";
 
-function StandaloneCallRoute({
-  callId,
-  token,
-  profile,
-  wsClient,
-  lastWsEvent,
-  onDone,
-}) {
-  const [callObj, setCallObj] = useState(null);
-  const [err, setErr] = useState("");
-
-  useEffect(() => {
-    if (!callId || !token) return;
-    let savedOpts = {};
-    try {
-      const raw = localStorage.getItem(`gbt_call_opts_${callId}`);
-      if (raw) {
-        savedOpts = JSON.parse(raw) || {};
-        localStorage.removeItem(`gbt_call_opts_${callId}`);
-      }
-    } catch {}
-    actOnCallSession(token, callId, "join")
-      .then((c) => {
-        setCallObj({ ...c, ...savedOpts });
-        try {
-          const ch = new BroadcastChannel("gbt_call_sync");
-          ch.postMessage({ type: "call_claimed", callId });
-          ch.close();
-        } catch {}
-      })
-      .catch((e) => setErr(e?.message || "Could not join call window."));
-  }, [callId, token]);
-
-  if (err) {
-    return (
-      <div className="h-screen w-full bg-[#1b1c20] text-white flex flex-col items-center justify-center gap-4 p-6 text-center">
-        <div className="text-lg font-extrabold">Call Unavailable</div>
-        <p className="text-sm text-slate-300 max-w-md">{err}</p>
-        <button
-          type="button"
-          onClick={() => onDone?.()}
-          className="px-5 py-2.5 rounded-xl bg-brand-600 font-bold text-xs"
-        >
-          Close / Return to Workspace
-        </button>
-      </div>
-    );
-  }
-
-  if (!callObj) {
-    return (
-      <div className="h-screen w-full bg-[#1b1c20] text-white flex flex-col items-center justify-center gap-3">
-        <Loader2 className="w-8 h-8 animate-spin text-indigo-400" />
-        <p className="text-xs font-semibold text-slate-300">Connecting GramBasket Call...</p>
-      </div>
-    );
-  }
-
-  return (
-    <CallOverlay
-      standalone
-      token={token}
-      profile={profile}
-      activeCall={callObj}
-      incomingCall={null}
-      wsClient={wsClient}
-      lastWsEvent={lastWsEvent}
-      onCallEnded={() => onDone?.()}
-    />
-  );
-}
+const SECTION_NOTIF_RULES = {
+  leaves: { linkPath: "/leaves" },
+  holidays: { linkPath: "/holidays" },
+  calendar: { linkPath: "/calendar" },
+  hr_leaves: { linkPath: "/hr/leaves" },
+  manager_team: { linkPath: "/manager/team" },
+  work_logs: { linkPath: "/work-logs" },
+  attendance: { linkPath: "/attendance" },
+  hr_attendance: { linkPath: "/hr/attendance" },
+  hr_att_requests: { linkPath: "/hr/attendance-requests" },
+  tickets: { linkPath: "/tickets" },
+  hr_tickets: { linkPath: "/hr/tickets" },
+  profile: { linkPath: "/profile" },
+  mail: { notifType: "mail" },
+};
 
 const TAB_TO_PATH = {
   dashboard: "/dashboard",
@@ -189,11 +135,12 @@ const TAB_TO_PATH = {
   attendance: "/attendance",
   tickets: "/tickets",
   inbox: "/inbox",
-  chat: "/chat",
-  meet: "/meet",
+  mail: "/mail",
   blogs: "/blogs",
   work_logs: "/work-logs",
   leaves: "/leaves",
+  holidays: "/holidays",
+  calendar: "/calendar",
   payouts: "/payouts",
   officials: "/officials",
   profile: "/profile",
@@ -226,37 +173,6 @@ function getGreetingBannerText() {
   return "Good evening — hope you are wrapping up your day well.";
 }
 
-class CallErrorBoundary extends React.Component {
-  constructor(props) {
-    super(props);
-    this.state = { err: "" };
-  }
-  static getDerivedStateFromError(err) {
-    return { err: err?.message || "Call UI encountered an error." };
-  }
-  render() {
-    if (this.state.err) {
-      return (
-        <div className="fixed bottom-5 right-5 z-[70] max-w-sm rounded-2xl bg-rose-700 text-white p-4 shadow-2xl text-xs space-y-2">
-          <div className="font-extrabold">Call Session Interrupted</div>
-          <p className="text-rose-100">{this.state.err}</p>
-          <button
-            type="button"
-            onClick={() => {
-              this.setState({ err: "" });
-              this.props.onReset?.();
-            }}
-            className="px-3 py-1.5 rounded-lg bg-white text-rose-700 font-bold"
-          >
-            Dismiss
-          </button>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
-
 function formatClockTime(iso, fallback = "--:--") {
   if (!iso) return fallback;
   try {
@@ -278,8 +194,6 @@ export default function App() {
       ? location.pathname.replace(/\/+$/, "")
       : location.pathname;
   const verifyMatch = matchPath("/verify/:code", normalizedPath);
-  const meetMatch = matchPath("/meet/:code", normalizedPath);
-  const callMatch = matchPath("/call/:code", normalizedPath);
 
   const [initialAuth] = useState(() => hydratePersistentAuth());
   const [token, setToken] = useState(() => initialAuth.token || "");
@@ -375,15 +289,9 @@ export default function App() {
   const [execDetailEmpId, setExecDetailEmpId] = useState(null);
   const [execRosterFilter, setExecRosterFilter] = useState("all");
 
-  // Teams-style Presence, Live WebSocket, Firebase Push & Calls
-  const [presenceMenuOpen, setPresenceMenuOpen] = useState(false);
-  const [presenceNoteInput, setPresenceNoteInput] = useState("");
-  const [savingPresence, setSavingPresence] = useState(false);
-  const [wsClient, setWsClient] = useState(null);
+  // Live WebSocket & Firebase Push
   const [lastWsEvent, setLastWsEvent] = useState(null);
   const [liveToast, setLiveToast] = useState(null);
-  const [activeCall, setActiveCall] = useState(null);
-  const [incomingCall, setIncomingCall] = useState(null);
   const [lateApprovalBusy, setLateApprovalBusy] = useState(false);
   const [appUpdateInfo, setAppUpdateInfo] = useState(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
@@ -415,11 +323,7 @@ export default function App() {
                 n.title,
                 n.message,
                 n.link_path || "/inbox",
-                n.notif_type === "chat"
-                  ? "Team Chat"
-                  : n.notif_type === "call"
-                  ? "Incoming Call"
-                  : "Workspace Notification"
+                "Workspace Notification"
               );
               setLiveToast({
                 title: n.title,
@@ -513,72 +417,12 @@ export default function App() {
     });
   }, [navigate]);
 
-  useEffect(() => {
-    try {
-      const ch = new BroadcastChannel("gbt_call_sync");
-      ch.onmessage = (e) => {
-        if (e.data?.type === "call_claimed" || e.data?.type === "ended") {
-          stopIncomingCallRingtone();
-          setIncomingCall((prev) =>
-            prev?.call_id === e.data.callId ? null : prev
-          );
-        }
-      };
-      return () => ch.close();
-    } catch {
-      return undefined;
-    }
-  }, []);
-
-  const openCallExperience = (callObj) => {
-    if (!callObj?.call_id) return;
-    try {
-      const ch = new BroadcastChannel("gbt_call_sync");
-      ch.postMessage({ type: "call_claimed", callId: callObj.call_id });
-      ch.close();
-    } catch {}
-
-    // On Web & Windows PC Desktop (.exe), open calls in a dedicated separate tab/window (Point #3)
-    if (!isAndroidNative && typeof window !== "undefined") {
-      try {
-        const { _prewarmedStream, ...serializableOpts } = callObj;
-        localStorage.setItem(
-          `gbt_call_opts_${callObj.call_id}`,
-          JSON.stringify({
-            _initialMicOn: serializableOpts._initialMicOn,
-            _initialCamOn: serializableOpts._initialCamOn,
-            _initialMicId: serializableOpts._initialMicId,
-            _initialCamId: serializableOpts._initialCamId,
-            _initialSpeakerId: serializableOpts._initialSpeakerId,
-            _initialEffect: serializableOpts._initialEffect,
-          })
-        );
-        const callUrl = `${window.location.origin}/call/${encodeURIComponent(callObj.call_id)}`;
-        const win = window.open(callUrl, `gbt_call_${callObj.call_id}`, "width=1260,height=800");
-        if (win) {
-          _prewarmedStream?.getTracks?.().forEach((t) => t.stop());
-          return;
-        }
-      } catch {
-        // Fallback smoothly to in-app overlay
-      }
-    }
-    setActiveCall(callObj);
-  };
-
-  const presenceStatusRef = useRef("available");
-  presenceStatusRef.current = workspace?.profile?.presence_status || "available";
-  const myProfileIdRef = useRef(null);
-  myProfileIdRef.current = workspace?.profile?.id || profileHint?.id || null;
-  const recentNotifKeysRef = useRef(new Set());
   const seenNotifIdsRef = useRef(null);
 
   const fireDesktopAlert = (dedupeKey, title, body, linkPath, category = "GramBasket Alert") => {
     if (!shouldEmitAlert(dedupeKey, title, body)) return false;
-    if (presenceStatusRef.current !== "dnd") {
-      playEmployeeNotificationChime();
-      showBrowserOrDesktopNotification(title, body, linkPath, category);
-    }
+    playEmployeeNotificationChime();
+    showBrowserOrDesktopNotification(title, body, linkPath, category);
     return true;
   };
 
@@ -611,11 +455,7 @@ export default function App() {
             n.title,
             n.message,
             n.link_path || "/inbox",
-            n.notif_type === "chat"
-              ? "Team Chat"
-              : n.notif_type === "call"
-              ? "Incoming Call"
-              : "Workspace Notification"
+            "Workspace Notification"
           );
           setLiveToast({
             title: n.title,
@@ -635,65 +475,14 @@ export default function App() {
                 }
               : prev
           );
-        } else if (evt.event === "notification.read") {
-          const rid = evt.room_id;
-          setWorkspace((prev) => {
-            if (!prev) return prev;
-            const nextNotifs = (prev.notifications || []).map((n) =>
-              n.notif_type === "chat" && (!rid || n.link_path === `/chat?room=${rid}` || n.link_path === "/chat")
-                ? { ...n, is_read: true }
-                : n
-            );
-            return {
-              ...prev,
-              unread_notifications_count:
-                typeof evt.unread_count === "number"
-                  ? evt.unread_count
-                  : nextNotifs.filter((x) => !x.is_read).length,
-              notifications: nextNotifs,
-            };
-          });
         } else if (evt.event === "workspace.sync") {
           loadWorkspace(token);
-        } else if (evt.event === "chat.message" && evt.message) {
-          const msg = evt.message;
-          if (msg.sender && msg.sender !== myProfileIdRef.current) {
-            fireDesktopAlert(
-              `chat-${msg.id}`,
-              msg.sender_name || "New Team Message",
-              msg.body || (msg.attachment_name ? `Shared ${msg.attachment_name}` : "New message"),
-              `/chat?room=${evt.room_id}`,
-              "Team Chat"
-            );
-          }
-        } else if (evt.event === "call.incoming" && evt.call) {
-          // Do not ring on this window if already inside a dedicated standalone call route for this call
-          if (window.location.pathname === `/call/${evt.call.call_id}`) return;
-          setIncomingCall(evt.call);
-          fireDesktopAlert(
-            `call-${evt.call.call_id}`,
-            evt.call.call_type === "video" ? "Incoming Video Call" : "Incoming Voice Call",
-            `${evt.call.initiator_name || "Teammate"} • ${evt.call.title || "Call"}`,
-            `/meet/${evt.call.call_id}`,
-            "Incoming Call"
-          );
-        } else if (
-          evt.event === "call.handled_on_other_device" ||
-          ((evt.event === "call.accept" || evt.event === "call.join") &&
-            evt.actor_employee_id === myProfileIdRef.current) ||
-          evt.event === "call.end" ||
-          evt.event === "call.decline"
-        ) {
-          const cid = evt.call_id || evt.call?.call_id;
-          stopIncomingCallRingtone();
-          setIncomingCall((prev) => (!cid || prev?.call_id === cid ? null : prev));
         }
       },
       () => {
         loadWorkspace(token);
       }
     );
-    setWsClient(sock);
 
     const onOnline = () => loadWorkspace(token);
     window.addEventListener("online", onOnline);
@@ -702,7 +491,6 @@ export default function App() {
       window.removeEventListener("online", onOnline);
       cleanupPush?.();
       sock.close();
-      setWsClient(null);
     };
   }, [token, Boolean(verifyMatch), mfaLocked]);
 
@@ -743,6 +531,64 @@ export default function App() {
     setAppIconBadge(token ? unreadBadge : 0);
   }, [token, unreadBadge]);
 
+  // Auto-mark section notifications read whenever user opens or views that target section directly
+  useEffect(() => {
+    if (!token || !workspace || mustChangePassword || onboardingRequired || mfaLocked || verifyMatch) {
+      return;
+    }
+    const currentTabKey = PATH_TO_TAB[normalizedPath];
+    const rule = SECTION_NOTIF_RULES[currentTabKey];
+    if (!rule) return;
+    const notifs = workspace.notifications || [];
+    const hasUnreadMatch = notifs.some(
+      (n) =>
+        !n.is_read &&
+        ((rule.linkPath && n.link_path === rule.linkPath) ||
+          (rule.notifType && n.notif_type === rule.notifType))
+    );
+    if (!hasUnreadMatch) return;
+
+    setWorkspace((prev) => {
+      if (!prev) return prev;
+      let cleared = 0;
+      const nextNotifs = (prev.notifications || []).map((n) => {
+        const matches =
+          !n.is_read &&
+          ((rule.linkPath && n.link_path === rule.linkPath) ||
+            (rule.notifType && n.notif_type === rule.notifType));
+        if (matches) {
+          cleared += 1;
+          return { ...n, is_read: true };
+        }
+        return n;
+      });
+      if (!cleared) return prev;
+      return {
+        ...prev,
+        notifications: nextNotifs,
+        unread_notifications_count: Math.max(0, (prev.unread_notifications_count || 0) - cleared),
+      };
+    });
+
+    markNotificationsRead(token, null, rule)
+      .then((res) => {
+        if (typeof res?.unread_count === "number") {
+          setWorkspace((prev) =>
+            prev ? { ...prev, unread_notifications_count: res.unread_count } : prev
+          );
+        }
+      })
+      .catch(() => {});
+  }, [
+    token,
+    normalizedPath,
+    workspace?.notifications,
+    mustChangePassword,
+    onboardingRequired,
+    mfaLocked,
+    Boolean(verifyMatch),
+  ]);
+
   const navigateToTab = (tabId) => {
     navigate(TAB_TO_PATH[tabId] || "/dashboard");
   };
@@ -769,9 +615,7 @@ export default function App() {
     if (normalizedPath !== "/login") {
       const fromPath =
         !AUTH_GATE_PATHS.has(normalizedPath) &&
-        (Object.prototype.hasOwnProperty.call(PATH_TO_TAB, normalizedPath) ||
-          Boolean(meetMatch) ||
-          Boolean(callMatch))
+        Object.prototype.hasOwnProperty.call(PATH_TO_TAB, normalizedPath)
           ? `${normalizedPath}${location.search}`
           : undefined;
       return (
@@ -818,10 +662,7 @@ export default function App() {
               ? rawFrom.split("?")[0].replace(/\/+$/, "") || "/"
               : "";
           const highLevelBlockedPaths = new Set(["/attendance", "/leaves", "/payouts"]);
-          const isKnownTabPath =
-            Object.prototype.hasOwnProperty.call(PATH_TO_TAB, baseFrom) ||
-            Boolean(matchPath("/meet/:code", baseFrom)) ||
-            Boolean(matchPath("/call/:code", baseFrom));
+          const isKnownTabPath = Object.prototype.hasOwnProperty.call(PATH_TO_TAB, baseFrom);
           const safeFrom =
             typeof rawFrom === "string" &&
             rawFrom.startsWith("/") &&
@@ -855,25 +696,6 @@ export default function App() {
         }}
         onLogout={handleLogout}
       />
-    );
-  }
-
-  if (callMatch && !mustChangePassword && !onboardingRequired) {
-    const callCode = decodeURIComponent(callMatch.params.code || "");
-    return (
-      <CallErrorBoundary onReset={() => { window.close?.(); navigate("/meet", { replace: true }); }}>
-        <StandaloneCallRoute
-          callId={callCode}
-          token={token}
-          profile={workspace?.profile || profileHint}
-          wsClient={wsClient}
-          lastWsEvent={lastWsEvent}
-          onDone={() => {
-            window.close?.();
-            navigate("/meet", { replace: true });
-          }}
-        />
-      </CallErrorBoundary>
     );
   }
 
@@ -981,8 +803,9 @@ export default function App() {
 
   const handleAttendanceAction = async (action, extraPayload = {}) => {
     if (isMobileDevice) {
-      alert(
-        "Check-In and Check-Out are not allowed on mobile devices. Please log in from your office PC or laptop."
+      showPlatformAlert(
+        "Check-In and Check-Out are not allowed on mobile devices. Please log in from your office PC or laptop.",
+        { title: "Desktop Required", tone: "warning" }
       );
       return;
     }
@@ -1008,10 +831,10 @@ export default function App() {
       setConfirmModal(null);
       setBreakModalOpen(false);
       if (res.detail && action === "check_in" && record?.is_late_checkin) {
-        alert(res.detail);
+        showPlatformAlert(res.detail, { title: "Late Check-In Recorded", tone: "warning" });
       }
     } catch (err) {
-      alert(err.message);
+      showPlatformAlert(err.message, { title: "Attendance Error", tone: "error" });
       loadWorkspace(token);
     } finally {
       setPunching(false);
@@ -1024,7 +847,7 @@ export default function App() {
       const res = await fetchAttendanceMonth(token, newMonth);
       if (res.calendar) setMonthCal(res.calendar);
     } catch (err) {
-      alert(err.message);
+      showPlatformAlert(err.message, { title: "Calendar Error", tone: "error" });
     }
   };
 
@@ -1038,9 +861,9 @@ export default function App() {
         attendance_requests: [created, ...(prev.attendance_requests || [])],
       }));
       setAttReqForm((f) => ({ ...f, reason: "" }));
-      alert("Attendance correction request sent to HR.");
+      showPlatformToast("Attendance correction request sent to HR.", "success");
     } catch (err) {
-      alert(err.message);
+      showPlatformAlert(err.message, { title: "Request Error", tone: "error" });
     } finally {
       setSavingAttReq(false);
     }
@@ -1058,9 +881,9 @@ export default function App() {
         leave_balances: res.leave_balances || prev.leave_balances,
       }));
       setLeaveForm((f) => ({ ...f, reason: "" }));
-      if (res.notice) alert(res.notice);
+      if (res.notice) showPlatformToast(res.notice, "info");
     } catch (err) {
-      alert(err.message);
+      showPlatformAlert(err.message, { title: "Leave Error", tone: "error" });
     } finally {
       setSavingLeave(false);
     }
@@ -1122,7 +945,7 @@ export default function App() {
     } catch (err) {
       const msg = err?.message || "Could not upload profile photo.";
       setProfileError(msg);
-      alert(msg);
+      showPlatformAlert(msg, { title: "Profile Error", tone: "error" });
     } finally {
       setSavingProfile(false);
     }
@@ -1149,6 +972,8 @@ export default function App() {
             { id: "hr_attendance", label: "Org Attendance & OT", icon: Clock },
             { id: "hr_att_requests", label: "Attendance Requests", icon: UserCheck },
             { id: "hr_leaves", label: "Leave Approvals", icon: CalendarDays },
+            { id: "holidays", label: "Holidays Calendar", icon: Calendar },
+            { id: "calendar", label: "Events Calendar", icon: CalendarDays },
             { id: "hr_tickets", label: "Ticket Queue", icon: LifeBuoy },
             { id: "hr_payouts", label: "Payroll & Payouts", icon: IndianRupee },
           ],
@@ -1157,10 +982,9 @@ export default function App() {
           heading: "Work & Communication",
           items: [
             { id: "work_logs", label: "Work Logs & Tasks", icon: ClipboardList },
-            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
-            { id: "meet", label: "Video Meet & Calls", icon: Video },
+            { id: "mail", label: "GramBasket Mail", icon: Mail },
             { id: "blogs", label: "Blogs & Highlights", icon: Newspaper },
-            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Bell },
+            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications", icon: Bell },
           ],
         },
         {
@@ -1203,6 +1027,8 @@ export default function App() {
           items: [
             { id: "attendance", label: "My Attendance & OT", icon: Clock },
             { id: "leaves", label: "My Leaves", icon: CalendarDays },
+            { id: "holidays", label: "Holidays Calendar", icon: Calendar },
+            { id: "calendar", label: "Events Calendar", icon: CalendarDays },
             {
               id: "work_logs",
               label: workspace?.stats?.assigned_works_pending
@@ -1210,10 +1036,9 @@ export default function App() {
                 : "Work Logs & Tasks",
               icon: ClipboardList,
             },
-            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
-            { id: "meet", label: "Video Meet & Calls", icon: Video },
+            { id: "mail", label: "GramBasket Mail", icon: Mail },
             { id: "blogs", label: "Blogs & Highlights", icon: Newspaper },
-            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Bell },
+            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications", icon: Bell },
           ],
         },
         {
@@ -1234,6 +1059,7 @@ export default function App() {
           items: [
             { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
             { id: "manager_team", label: "My Team & Tickets", icon: Users },
+            { id: "hr_onboarding", label: "Onboard Staff", icon: UserPlus },
           ],
         },
         {
@@ -1241,6 +1067,8 @@ export default function App() {
           items: [
             { id: "attendance", label: "Attendance & OT", icon: Clock },
             { id: "leaves", label: "Leaves", icon: CalendarDays },
+            { id: "holidays", label: "Holidays Calendar", icon: Calendar },
+            { id: "calendar", label: "Events Calendar", icon: CalendarDays },
           ],
         },
         {
@@ -1253,10 +1081,9 @@ export default function App() {
                 : "Work Logs & Tasks",
               icon: ClipboardList,
             },
-            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
-            { id: "meet", label: "Video Meet & Calls", icon: Video },
+            { id: "mail", label: "GramBasket Mail", icon: Mail },
             { id: "blogs", label: "Blogs & Highlights", icon: Newspaper },
-            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Bell },
+            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications", icon: Bell },
           ],
         },
         {
@@ -1287,6 +1114,8 @@ export default function App() {
           items: [
             { id: "attendance", label: "Attendance & OT", icon: Clock },
             { id: "leaves", label: "My Leaves", icon: CalendarDays },
+            { id: "holidays", label: "Holidays Calendar", icon: Calendar },
+            { id: "calendar", label: "Events Calendar", icon: CalendarDays },
           ],
         },
         {
@@ -1299,10 +1128,9 @@ export default function App() {
                 : "Work Logs & Tasks",
               icon: ClipboardList,
             },
-            { id: "chat", label: "Teams Chat & Groups", icon: MessageSquare },
-            { id: "meet", label: "Video Meet & Calls", icon: Video },
+            { id: "mail", label: "GramBasket Mail", icon: Mail },
             { id: "blogs", label: "Blogs & Highlights", icon: Newspaper },
-            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications & Mails", icon: Bell },
+            { id: "inbox", label: unreadBadge ? `Notifications (${unreadBadge})` : "Notifications", icon: Bell },
           ],
         },
         {
@@ -1323,14 +1151,18 @@ export default function App() {
       ];
 
   const allNavItems = navGroups.flatMap((g) => g.items);
-  const requestedTab = meetMatch ? "meet" : PATH_TO_TAB[normalizedPath];
+  const empDetailMatch = matchPath("/employees/:empId", normalizedPath);
+  const canViewEmpPage = Boolean(
+    empDetailMatch && ["admin", "executive", "hr", "manager"].includes(effectiveRole)
+  );
+  const requestedTab = PATH_TO_TAB[normalizedPath];
   const isAllowedTab = Boolean(
-    requestedTab && allNavItems.some((item) => item.id === requestedTab)
+    canViewEmpPage || (requestedTab && allNavItems.some((item) => item.id === requestedTab))
   );
   if (!isAllowedTab) {
     return <Navigate to="/dashboard" replace />;
   }
-  const resolvedTab = requestedTab;
+  const resolvedTab = canViewEmpPage ? "employee_detail" : requestedTab;
 
   const hrSectionMap = {
     hr_admin_accounts: "admin_accounts",
@@ -1498,7 +1330,9 @@ export default function App() {
             </button>
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2 truncate">
-                {allNavItems.find((n) => n.id === resolvedTab)?.label || "Workspace"}
+                {resolvedTab === "employee_detail"
+              ? "Employee Full Profile"
+              : allNavItems.find((n) => n.id === resolvedTab)?.label || "Workspace"}
               </h1>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block truncate">
                 {profile?.designation} • {profile?.department} • {profile?.work_mode_label || "On-Site"}
@@ -1507,76 +1341,6 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 relative">
-            {/* Teams-Style Presence Status Bar */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setPresenceNoteInput(profile?.presence_note || "");
-                  setPresenceMenuOpen((v) => !v);
-                }}
-                className="px-2.5 py-1.5 rounded-xl glass-option border border-slate-200 dark:border-slate-700 text-xs font-bold inline-flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800"
-                title="Set Teams Presence Status"
-              >
-                <PresenceDot status={profile?.presence_status || "available"} />
-                <span className="hidden md:inline">
-                  {PRESENCE_META[profile?.presence_status || "available"]?.label || "Available"}
-                </span>
-              </button>
-
-              {presenceMenuOpen && (
-                <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-3 space-y-2 z-50 text-xs">
-                  <div className="text-[10px] font-extrabold uppercase text-slate-400 px-1">
-                    Set Status (Microsoft Teams Style)
-                  </div>
-                  <div className="space-y-1">
-                    {Object.entries(PRESENCE_META).map(([key, meta]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        disabled={savingPresence}
-                        onClick={async () => {
-                          setSavingPresence(true);
-                          try {
-                            const res = await updatePresenceStatus(token, key, presenceNoteInput);
-                            setWorkspace((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    profile: {
-                                      ...prev.profile,
-                                      presence_status: res.presence_status,
-                                      presence_note: res.presence_note,
-                                    },
-                                  }
-                                : prev
-                            );
-                            setPresenceMenuOpen(false);
-                          } finally {
-                            setSavingPresence(false);
-                          }
-                        }}
-                        className={`w-full text-left px-2.5 py-2 rounded-xl flex items-center gap-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 ${
-                          (profile?.presence_status || "available") === key
-                            ? "bg-indigo-50 dark:bg-indigo-950/60 font-extrabold text-brand-700 dark:text-indigo-300"
-                            : "font-semibold"
-                        }`}
-                      >
-                        <PresenceDot status={key} />
-                        <span>{meta.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    value={presenceNoteInput}
-                    onChange={(e) => setPresenceNoteInput(e.target.value)}
-                    placeholder="Status note (e.g. In meeting)"
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-transparent text-[11px]"
-                  />
-                </div>
-              )}
-            </div>
-
             {/* Notification Bell Shortcut */}
             <button
               type="button"
@@ -1605,13 +1369,7 @@ export default function App() {
         {/* Scrollable Workspace Area */}
         <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden pb-20 lg:pb-0">
           <div className="min-h-full flex flex-col justify-between">
-            <div
-              className={
-                resolvedTab === "chat"
-                  ? "w-full h-full flex-1 p-0 sm:p-2 space-y-2"
-                  : "w-full p-3 sm:p-5 space-y-5"
-              }
-            >
+            <div className="w-full p-3 sm:p-5 space-y-5">
             {appUpdateInfo && (!updateDismissed || appUpdateInfo.force_update) && (
               <AppUpdateBanner
                 updateInfo={appUpdateInfo}
@@ -1634,10 +1392,10 @@ export default function App() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => navigateToTab("chat")}
+                  onClick={() => navigateToTab("officials")}
                   className="px-3.5 py-2 rounded-xl bg-white text-rose-700 font-extrabold text-xs shrink-0"
                 >
-                  Message Manager
+                  Contact Manager
                 </button>
               </div>
             )}
@@ -1871,7 +1629,7 @@ export default function App() {
                                     <td className="py-2.5 px-3">
                                       <button
                                         type="button"
-                                        onClick={() => setExecDetailEmpId(emp.id)}
+                                        onClick={() => navigate(`/employees/${emp.id}`)}
                                         className="flex items-center gap-2.5 text-left group"
                                       >
                                         {emp.avatar_url ? (
@@ -1954,7 +1712,7 @@ export default function App() {
                                     <td className="py-2.5 px-3 text-right">
                                       <button
                                         type="button"
-                                        onClick={() => setExecDetailEmpId(emp.id)}
+                                        onClick={() => navigate(`/employees/${emp.id}`)}
                                         className="px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-brand-600 text-white font-bold text-[11px] inline-flex items-center gap-1"
                                       >
                                         <Eye className="w-3 h-3" /> View Details
@@ -2135,7 +1893,17 @@ export default function App() {
                               const promptText = isManagerTier
                                 ? "Check-in after 9:30 AM requires your assigned Manager's approval. Enter reason:"
                                 : "Late check-in (9:10 AM – 9:30 AM) requires your assigned HR's approval. Enter reason:";
-                              const reason = window.prompt(promptText);
+                              const reason = await showPlatformPrompt(
+                                promptText,
+                                "",
+                                {
+                                  title: isManagerTier ? "Manager Late Check-In Approval" : "HR Late Check-In Approval",
+                                  confirmLabel: "Submit Request",
+                                  placeholder: "Reason for late check-in...",
+                                  multiline: true,
+                                  required: true,
+                                }
+                              );
                               if (!reason || reason.trim().length < 3) return;
                               setLateApprovalBusy(true);
                               try {
@@ -2148,14 +1916,18 @@ export default function App() {
                                   requested_check_in: hhmm,
                                   reason: reason.trim(),
                                 });
-                                alert(
+                                showPlatformToast(
                                   isManagerTier
                                     ? "Late check-in approval request sent to your assigned Manager."
-                                    : "Late check-in approval request sent to your assigned HR."
+                                    : "Late check-in approval request sent to your assigned HR.",
+                                  "success"
                                 );
                                 loadWorkspace(token);
                               } catch (e) {
-                                alert(e.message || "Could not submit late check-in request.");
+                                showPlatformAlert(e.message || "Could not submit late check-in request.", {
+                                  title: "Request Error",
+                                  tone: "error",
+                                });
                               } finally {
                                 setLateApprovalBusy(false);
                               }
@@ -2229,8 +2001,16 @@ export default function App() {
                                     shiftWindow?.required_checkout_at || shiftWindow?.end_at,
                                     "06:00 PM"
                                   );
-                                  const reason = window.prompt(
-                                    `Your required check-out is ${reqTimeStr}. Early check-out requires your assigned HR's approval. Enter reason:`
+                                  const reason = await showPlatformPrompt(
+                                    `Your required check-out is ${reqTimeStr}. Early check-out requires your assigned HR's approval. Enter reason:`,
+                                    "",
+                                    {
+                                      title: "HR Early Check-Out Approval",
+                                      confirmLabel: "Submit Request",
+                                      placeholder: "Reason for early check-out...",
+                                      multiline: true,
+                                      required: true,
+                                    }
                                   );
                                   if (!reason || reason.trim().length < 3) return;
                                   setLateApprovalBusy(true);
@@ -2244,10 +2024,13 @@ export default function App() {
                                       requested_check_out: hhmm,
                                       reason: reason.trim(),
                                     });
-                                    alert("Early check-out approval request sent to your assigned HR.");
+                                    showPlatformToast("Early check-out approval request sent to your assigned HR.", "success");
                                     loadWorkspace(token);
                                   } catch (e) {
-                                    alert(e.message || "Could not submit early check-out request.");
+                                    showPlatformAlert(e.message || "Could not submit early check-out request.", {
+                                      title: "Request Error",
+                                      tone: "error",
+                                    });
                                   } finally {
                                     setLateApprovalBusy(false);
                                   }
@@ -2922,166 +2705,34 @@ export default function App() {
               />
             )}
 
-            {resolvedTab === "leaves" && (
-              <div className="space-y-6 text-xs">
-                {/* Annual Leave Quota Balances */}
-                <div className="grid sm:grid-cols-3 gap-4">
-                  {[
-                    {
-                      key: "casual",
-                      title: "Casual Leave (12 / Year)",
-                      note: "Max 3 consecutive days at once (>3 needs special HR approval)",
-                      cls: "border-indigo-200 bg-indigo-50 text-indigo-900",
-                    },
-                    {
-                      key: "sick",
-                      title: "Sick Leave (12 / Year)",
-                      note: "HR final approval required",
-                      cls: "border-emerald-200 bg-emerald-50 text-emerald-900",
-                    },
-                    {
-                      key: "emergency",
-                      title: "Emergency Leave (10 / Year)",
-                      note: "HR / Manager review required",
-                      cls: "border-amber-200 bg-amber-50 text-amber-900",
-                    },
-                  ].map((q) => {
-                    const bal = workspace?.leave_balances?.[q.key] || {
-                      annual_limit: q.key === "emergency" ? 10 : 12,
-                      used: 0,
-                      pending: 0,
-                      remaining: q.key === "emergency" ? 10 : 12,
-                    };
-                    return (
-                      <div key={q.key} className={`rounded-2xl border p-4 space-y-1 ${q.cls}`}>
-                        <div className="font-extrabold text-sm">{q.title}</div>
-                        <div className="text-2xl font-extrabold">
-                          {bal.remaining}{" "}
-                          <span className="text-xs font-semibold opacity-75">
-                            remaining / {bal.annual_limit}
-                          </span>
-                        </div>
-                        <div className="text-[11px] opacity-80">
-                          Used: {bal.used} • Pending: {bal.pending} • {q.note}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+            {(resolvedTab === "leaves" || resolvedTab === "holidays") && (
+              <LeavesHolidaysPage
+                token={token}
+                profile={profile}
+                workspace={workspace}
+                effectiveRole={effectiveRole}
+                initialSubTab={resolvedTab === "holidays" ? "holidays" : "leaves"}
+                onWorkspaceSync={() => loadWorkspace(token)}
+              />
+            )}
 
-                <div className="grid lg:grid-cols-12 gap-6 items-start">
-                  <form
-                    onSubmit={handleApplyLeave}
-                    className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-card space-y-4"
-                  >
-                    <h2 className="text-base font-extrabold text-slate-900">Apply for Leave</h2>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Leave Type</label>
-                      <select
-                        value={leaveForm.leave_type}
-                        onChange={(e) => setLeaveForm({ ...leaveForm, leave_type: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                      >
-                        <option value="casual">Casual Leave (12/yr • Max 3 at once)</option>
-                        <option value="sick">Sick Leave (12/yr)</option>
-                        <option value="emergency">Emergency Leave (10/yr)</option>
-                        <option value="earned">Earned Leave</option>
-                        <option value="unpaid">Loss of Pay (Unpaid)</option>
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block font-semibold text-slate-700 mb-1">From Date *</label>
-                        <input
-                          type="date"
-                          required
-                          value={leaveForm.start_date}
-                          onChange={(e) =>
-                            setLeaveForm({ ...leaveForm, start_date: e.target.value })
-                          }
-                          className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-semibold text-slate-700 mb-1">To Date *</label>
-                        <input
-                          type="date"
-                          required
-                          value={leaveForm.end_date}
-                          onChange={(e) => setLeaveForm({ ...leaveForm, end_date: e.target.value })}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Reason *</label>
-                      <textarea
-                        rows={3}
-                        required
-                        value={leaveForm.reason}
-                        onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })}
-                        placeholder="Brief reason for your leave request..."
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={savingLeave}
-                      className="w-full py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold"
-                    >
-                      {savingLeave ? "Submitting..." : "Submit Leave Request to HR"}
-                    </button>
-                  </form>
+            {resolvedTab === "calendar" && (
+              <CalendarPage
+                token={token}
+                profile={profile}
+                lastWsEvent={lastWsEvent}
+              />
+            )}
 
-                  <div className="lg:col-span-7 space-y-3">
-                    {(workspace?.leaves || []).map((l) => (
-                      <div
-                        key={l.id}
-                        className="bg-white rounded-2xl border border-slate-200 p-4 shadow-card flex items-start justify-between gap-3"
-                      >
-                        <div className="space-y-1">
-                          <div className="font-extrabold text-slate-900 capitalize">
-                            {l.leave_type} Leave • {l.days_count} day(s)
-                            {l.needs_special_hr_approval && (
-                              <span className="ml-2 px-2 py-0.5 rounded bg-rose-50 text-rose-700 text-[10px]">
-                                Special HR (&gt;3d Casual)
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-slate-600">
-                            {l.start_date} → {l.end_date} •{" "}
-                            <span className="text-indigo-700 font-semibold">
-                              {l.workflow_stage_label || "HR Review"}
-                            </span>
-                          </div>
-                          <p className="text-slate-500">{l.reason}</p>
-                          {l.manager_comment && (
-                            <div className="text-[11px] bg-slate-50 border border-slate-200 px-2.5 py-1 rounded text-slate-700">
-                              Manager ({l.manager_decision?.toUpperCase()}): {l.manager_comment}
-                            </div>
-                          )}
-                          {l.review_note && (
-                            <div className="text-[11px] text-indigo-700 font-semibold">
-                              HR Final Note: {l.review_note}
-                            </div>
-                          )}
-                        </div>
-                        <span
-                          className={`px-2.5 py-1 rounded-full text-[11px] font-bold uppercase shrink-0 ${
-                            l.status === "approved"
-                              ? "bg-emerald-50 text-emerald-700"
-                              : l.status === "rejected"
-                              ? "bg-rose-50 text-rose-700"
-                              : "bg-amber-50 text-amber-700"
-                          }`}
-                        >
-                          {l.status}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
+            {resolvedTab === "employee_detail" && empDetailMatch?.params?.empId && (
+              <EmployeeDetailModal
+                isFullPage
+                token={token}
+                employeeId={empDetailMatch.params.empId}
+                onClose={() => navigate(-1)}
+                onEmployeeUpdated={() => loadWorkspace(token)}
+                onOpenShiftChain={() => navigateToTab("hr_staff")}
+              />
             )}
 
             {resolvedTab === "payouts" && (
@@ -3184,39 +2835,12 @@ export default function App() {
               />
             )}
 
-            {resolvedTab === "chat" && (
-              <ChatPage
+            {resolvedTab === "mail" && (
+              <MailPage
                 token={token}
                 profile={profile}
                 lastWsEvent={lastWsEvent}
-                wsClient={wsClient}
-                onStartCall={async (payload) => {
-                  try {
-                    const call = await startCallSession(token, payload);
-                    openCallExperience(call);
-                  } catch (e) {
-                    alert(e.message || "Could not start call.");
-                  }
-                }}
-              />
-            )}
-
-            {resolvedTab === "meet" && (
-              <MeetPage
-                token={token}
-                profile={profile}
-                lastWsEvent={lastWsEvent}
-                initialJoinCode={meetMatch?.params?.code || ""}
-                onStartCall={async (payload) => {
-                  try {
-                    const { _prewarmedStream, ...apiPayload } = payload;
-                    const call = await startCallSession(token, apiPayload);
-                    openCallExperience({ ...call, ...payload, _prewarmedStream });
-                  } catch (e) {
-                    alert(e.message || "Could not start meeting.");
-                  }
-                }}
-                onJoinCall={(call) => openCallExperience(call)}
+                onMailSync={() => loadWorkspace(token)}
               />
             )}
 
@@ -3231,8 +2855,10 @@ export default function App() {
             {resolvedTab === "manager_team" && (
               <ManagerPanelPage
                 token={token}
+                currentProfile={profile}
                 lastWsEvent={lastWsEvent}
                 onOpenWorkHub={() => navigateToTab("work_logs")}
+                onOpenEmployeePage={(empId) => navigate(`/employees/${empId}`)}
               />
             )}
 
@@ -3346,11 +2972,12 @@ export default function App() {
                 currentProfile={profile}
                 activeSection={hrSectionMap[resolvedTab]}
                 lastWsEvent={lastWsEvent}
+                onOpenEmployeePage={(empId) => navigate(`/employees/${empId}`)}
               />
             )}
           </div>
 
-            {!isAndroidNative && !isElectronApp() && resolvedTab !== "chat" && resolvedTab !== "meet" && (
+            {!isAndroidNative && !isElectronApp() && (
               <footer className="mt-6 mx-3 sm:mx-6 mb-4 glass-surface rounded-2xl px-4 sm:px-6 py-3.5 text-[11px] text-slate-500 dark:text-slate-400 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span>© 2026 GramBasket Private Limited • CIN: U47912AP2025PTC120233 • Palnadu, AP</span>
@@ -3506,37 +3133,6 @@ export default function App() {
           </div>
         </div>
       )}
-      {/* Executive Employee Full Detail Modal */}
-      {execDetailEmpId && (
-        <EmployeeDetailModal
-          token={token}
-          employeeId={execDetailEmpId}
-          onClose={() => setExecDetailEmpId(null)}
-          onEmployeeUpdated={() => loadWorkspace(token)}
-          onOpenShiftChain={() => {
-            setExecDetailEmpId(null);
-            navigateToTab("hr_staff");
-          }}
-        />
-      )}
-
-      {/* Global Incoming / Active Audio & Video Call + Screen Share Overlay */}
-      <CallErrorBoundary onReset={() => { setActiveCall(null); setIncomingCall(null); }}>
-        <CallOverlay
-          token={token}
-          profile={profile}
-          activeCall={activeCall}
-          incomingCall={incomingCall}
-          wsClient={wsClient}
-          lastWsEvent={lastWsEvent}
-          onClearIncoming={() => setIncomingCall(null)}
-          onAcceptIncoming={(call) => {
-            setIncomingCall(null);
-            openCallExperience(call);
-          }}
-          onCallEnded={() => setActiveCall(null)}
-        />
-      </CallErrorBoundary>
     </div>
   );
 }

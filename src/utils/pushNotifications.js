@@ -163,7 +163,7 @@ export async function initEmployeePushNotifications(authToken, onAlert) {
         await PushNotifications.createChannel({
           id: "gbt_employee_alerts",
           name: "Employee Hub Alerts",
-          description: "Task assignments, leaves, warnings, chat messages, and calls",
+          description: "Task assignments, leaves, warnings, and workspace alerts",
           importance: 5,
           sound: "gbt_employee_chime",
           vibration: true,

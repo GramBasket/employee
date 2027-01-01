@@ -20,8 +20,22 @@ import {
   managerReviewLeave,
   managerUnsuspendEmployee,
 } from "../services/api";
+import TeamAttendanceCalendarCard from "../components/TeamAttendanceCalendarCard";
+import { showPlatformAlert, showPlatformPrompt } from "../components/PlatformDialog";
 
-export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWorkHub }) {
+export default function ManagerPanelPage({
+  token,
+  currentProfile = null,
+  lastWsEvent = null,
+  onOpenWorkHub,
+  onOpenEmployeePage,
+}) {
+  const isFinalManager = Boolean(
+    currentProfile?.is_superuser ||
+      currentProfile?.is_high_level ||
+      currentProfile?.position === "manager" ||
+      currentProfile?.position === "department_head"
+  );
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [reviewModal, setReviewModal] = useState(null);
@@ -40,7 +54,7 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
       const res = await managerFetchWorkspace(token);
       setData(res);
     } catch (err) {
-      alert(err.message || "Could not load manager workspace.");
+      showPlatformAlert(err.message || "Could not load manager workspace.", { title: "Load Error", tone: "error" });
     } finally {
       setLoading(false);
     }
@@ -71,7 +85,7 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
       setReviewModal(null);
       setComment("");
     } catch (err) {
-      alert(err.message || "Could not submit review.");
+      showPlatformAlert(err.message || "Could not submit review.", { title: "Review Error", tone: "error" });
     } finally {
       setSubmitting(false);
     }
@@ -98,9 +112,10 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
   const activeTickets = tickets.filter((t) => ["open", "transferred", "in_review"].includes(t.status));
 
   const handleRemoveWarning = async (w) => {
-    const reason = window.prompt(
+    const reason = await showPlatformPrompt(
       `Remove '${w.warning_type_label}' warning for ${w.employee_name} (${w.date})? Add an optional note:`,
-      "Cleared by Manager after review"
+      "Cleared by Manager after review",
+      { title: "Remove Team Warning", confirmLabel: "Remove Warning" }
     );
     if (reason === null) return;
     try {
@@ -110,7 +125,7 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
         team_warnings: (prev?.team_warnings || []).filter((x) => x.id !== w.id),
       }));
     } catch (err) {
-      alert(err.message || "Could not remove warning.");
+      showPlatformAlert(err.message || "Could not remove warning.", { title: "Warning Error", tone: "error" });
     }
   };
 
@@ -127,7 +142,7 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
         pending_late_requests: (prev?.pending_late_requests || []).filter((r) => r.id !== reqId),
       }));
     } catch (err) {
-      alert(err.message || "Could not process late check-in request.");
+      showPlatformAlert(err.message || "Could not process late check-in request.", { title: "Request Error", tone: "error" });
     }
   };
 
@@ -141,7 +156,7 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
         ),
       }));
     } catch (err) {
-      alert(err.message || "Could not remove suspension.");
+      showPlatformAlert(err.message || "Could not remove suspension.", { title: "Action Failed", tone: "error" });
     }
   };
 
@@ -161,7 +176,7 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
       setTicketModal(null);
       setTicketNote("");
     } catch (err) {
-      alert(err.message || "Could not update ticket recommendation.");
+      showPlatformAlert(err.message || "Could not update ticket recommendation.", { title: "Ticket Error", tone: "error" });
     } finally {
       setSavingTicket(false);
     }
@@ -403,16 +418,31 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
                       </div>
                     </td>
                     <td className="py-3 px-4 max-w-xs text-slate-600">{l.reason}</td>
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-4 space-y-1">
                       <div className="font-bold text-indigo-700">{l.workflow_stage_label}</div>
+                      {l.hr_comment && (
+                        <div className="text-[10px] text-slate-600">
+                          HR ({l.hr_decision?.toUpperCase()}): {l.hr_comment}
+                        </div>
+                      )}
+                      {l.tl_comment && (
+                        <div className="text-[10px] text-slate-600">
+                          TL ({l.tl_decision?.toUpperCase()}): {l.tl_comment}
+                        </div>
+                      )}
+                      {l.deputy_comment && (
+                        <div className="text-[10px] text-slate-600">
+                          Deputy ({l.deputy_decision?.toUpperCase()}): {l.deputy_comment}
+                        </div>
+                      )}
                       {l.manager_comment && (
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          Note ({l.manager_decision}): {l.manager_comment}
+                        <div className="text-[11px] text-indigo-700 font-semibold">
+                          Manager Final ({l.manager_decision?.toUpperCase()}): {l.manager_comment}
                         </div>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-right">
-                      {l.status === "pending" ? (
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      {l.status === "pending" && !l.locked_by_manager ? (
                         <div className="inline-flex gap-1.5">
                           <button
                             type="button"
@@ -437,9 +467,28 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
                             <X className="w-3 h-3" /> Reject
                           </button>
                         </div>
+                      ) : l.status === "approved" && isFinalManager ? (
+                        l.is_past_leave ? (
+                          <span className="text-[10px] font-bold uppercase text-slate-400">
+                            Approved • Past (Locked)
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReviewModal(l);
+                              setDecision("cancelled");
+                              setComment("Cancelled by Manager.");
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold inline-flex items-center gap-1"
+                          >
+                            <X className="w-3 h-3" /> Cancel Leave
+                          </button>
+                        )
                       ) : (
-                        <span className="text-[11px] font-bold uppercase text-slate-400">
+                        <span className="text-[11px] font-bold uppercase text-slate-500">
                           {l.status}
+                          {l.locked_by_manager ? " (Manager Final)" : ""}
                         </span>
                       )}
                     </td>
@@ -526,12 +575,14 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
           </h3>
           <div className="space-y-2 max-h-72 overflow-y-auto">
             {team.map((m) => (
-              <div
+              <button
                 key={m.id}
-                className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between"
+                type="button"
+                onClick={() => onOpenEmployeePage?.(m.id)}
+                className="w-full text-left p-3 rounded-xl bg-slate-50 hover:bg-indigo-50/60 border border-slate-200 hover:border-brand-400 flex items-center justify-between transition group"
               >
                 <div>
-                  <div className="font-bold text-slate-900">
+                  <div className="font-bold text-slate-900 group-hover:text-brand-700">
                     {m.full_name}{" "}
                     <span className="font-mono text-brand-700">({m.employee_code})</span>
                   </div>
@@ -551,10 +602,10 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
                     </div>
                   )}
                 </div>
-                <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 font-bold text-[10px] text-slate-600">
-                  {m.work_mode_label}
+                <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 font-bold text-[10px] text-slate-600 shrink-0">
+                  {m.work_mode_label} →
                 </span>
-              </div>
+              </button>
             ))}
             {team.length === 0 && <p className="text-slate-400">No direct reports assigned yet.</p>}
           </div>
@@ -588,6 +639,14 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
           </div>
         </div>
       </div>
+
+      {/* Team Monthly Attendance Calendar */}
+      <TeamAttendanceCalendarCard
+        token={token}
+        title="Team Attendance Calendar"
+        subtitle="Inspect full monthly attendance, approved optional holidays, leaves & OT across your team."
+        onSelectEmployeePage={onOpenEmployeePage}
+      />
 
       {/* Team Work Logs */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-card space-y-3">
@@ -704,7 +763,12 @@ export default function ManagerPanelPage({ token, lastWsEvent = null, onOpenWork
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold text-slate-900">
-                Confirm Leave {decision === "approved" ? "Approval" : "Rejection"}
+                Confirm Leave{" "}
+                {decision === "approved"
+                  ? "Approval"
+                  : decision === "cancelled"
+                  ? "Cancellation"
+                  : "Rejection"}
               </h3>
               <button
                 type="button"

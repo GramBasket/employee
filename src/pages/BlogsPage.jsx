@@ -23,6 +23,7 @@ import {
   fetchBlogPosts,
   updateBlogPost,
 } from "../services/api";
+import { showPlatformAlert, showPlatformConfirm } from "../components/PlatformDialog";
 
 const PLATFORM_TABS = [
   { id: "all", label: "All Posts", icon: Newspaper },
@@ -66,8 +67,9 @@ export function detectEmbedPreview(rawInput = "", hint = "") {
     const kind = lower.includes("/reel") ? "reel" : "p";
     return {
       platform: "instagram",
+      isReel: kind === "reel",
       url,
-      embedUrl: m?.[1] ? `https://www.instagram.com/${kind}/${m[1]}/embed/captioned/` : url,
+      embedUrl: m?.[1] ? `https://www.instagram.com/${kind}/${m[1]}/embed/` : url,
       canIframe: Boolean(m?.[1] || lower.includes("/embed")),
     };
   }
@@ -138,12 +140,44 @@ function PlatformBadge({ platform }) {
 
 function EmbedStage({ post, compact = false }) {
   const [iframeExpanded, setIframeExpanded] = useState(false);
+  const [dynamicHeight, setDynamicHeight] = useState(null);
   const preview = useMemo(
     () => detectEmbedPreview(post.normalized_embed_url || post.embed_url, post.platform),
     [post.normalized_embed_url, post.embed_url, post.platform]
   );
 
-  const embedSrc = post.normalized_embed_url || preview.embedUrl;
+  // Cleanly auto-resize embedded social posts (Instagram, X/Twitter, LinkedIn) via postMessage so nothing clips or scrolls internally
+  useEffect(() => {
+    setDynamicHeight(null);
+    const onMsg = (ev) => {
+      try {
+        const origin = String(ev.origin || "");
+        if (!origin.includes("instagram.com") && !origin.includes("twitter.com") && !origin.includes("linkedin.com")) {
+          return;
+        }
+        const raw = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
+        if (!raw || typeof raw !== "object") return;
+        const h =
+          Number(raw?.details?.height) ||
+          Number(raw?.height) ||
+          Number(raw?.["twttr.embed"]?.params?.[0]?.height) ||
+          0;
+        if (h >= 240 && h <= 1400) {
+          setDynamicHeight(Math.ceil(h) + 8);
+        }
+      } catch {
+        // ignore unrelated postMessage payloads
+      }
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [post.id, post.embed_url]);
+
+  const rawEmbedSrc = post.normalized_embed_url || preview.embedUrl;
+  const embedSrc =
+    post.platform === "instagram"
+      ? rawEmbedSrc.replace(/\/embed\/captioned\/?$/i, "/embed/")
+      : rawEmbedSrc;
 
   if (post.platform === "youtube" && preview.canIframe) {
     return (
@@ -151,7 +185,7 @@ function EmbedStage({ post, compact = false }) {
         <iframe
           src={embedSrc}
           title={post.title}
-          className="w-full h-full"
+          className="w-full h-full border-0"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
           allowFullScreen
           loading="lazy"
@@ -161,14 +195,18 @@ function EmbedStage({ post, compact = false }) {
   }
 
   if (post.platform === "instagram" && preview.canIframe) {
+    // Fit the full Instagram post / Reel vertically inside its card frame without inner scrolling
+    const defaultH = compact ? 520 : preview.isReel ? 680 : 620;
+    const targetH = dynamicHeight || defaultH;
     return (
-      <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+      <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 flex justify-center">
         <iframe
           src={embedSrc}
           title={post.title}
-          className={`w-full ${compact ? "h-[340px]" : "h-[460px]"}`}
+          style={{ height: `${targetH}px` }}
+          className="w-full max-w-[440px] border-0 overflow-hidden"
           frameBorder="0"
-          scrolling="yes"
+          scrolling="no"
           loading="lazy"
         />
       </div>
@@ -176,13 +214,16 @@ function EmbedStage({ post, compact = false }) {
   }
 
   if (post.platform === "linkedin" && preview.canIframe) {
+    const targetH = dynamicHeight || (compact ? 420 : 560);
     return (
       <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
         <iframe
           src={embedSrc}
           title={post.title}
-          className={`w-full ${compact ? "h-[320px]" : "h-[420px]"}`}
+          style={{ height: `${targetH}px` }}
+          className="w-full border-0 overflow-hidden"
           frameBorder="0"
+          scrolling="no"
           allowFullScreen
           loading="lazy"
         />
@@ -191,13 +232,16 @@ function EmbedStage({ post, compact = false }) {
   }
 
   if (post.platform === "x" && preview.canIframe) {
+    const targetH = dynamicHeight || (compact ? 380 : 520);
     return (
       <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
         <iframe
           src={embedSrc}
           title={post.title}
-          className={`w-full ${compact ? "h-[300px]" : "h-[380px]"}`}
+          style={{ height: `${targetH}px` }}
+          className="w-full border-0 overflow-hidden"
           frameBorder="0"
+          scrolling="no"
           loading="lazy"
         />
       </div>
@@ -341,17 +385,22 @@ export default function BlogsPage({ token, profile, effectiveRole }) {
           .sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned))
       );
     } catch (e) {
-      alert(e.message || "Could not update pin state.");
+      showPlatformAlert(e.message || "Could not update pin state.", { title: "Update Error", tone: "error" });
     }
   };
 
   const handleDelete = async (postId) => {
-    if (!window.confirm("Remove this embedded post from Blogs?")) return;
+    const ok = await showPlatformConfirm("Remove this embedded post from Blogs?", {
+      title: "Delete Embedded Post",
+      confirmLabel: "Remove Post",
+      tone: "error",
+    });
+    if (!ok) return;
     try {
       await deleteBlogPost(token, postId);
       setPosts((prev) => prev.filter((p) => p.id !== postId));
     } catch (e) {
-      alert(e.message || "Could not delete post.");
+      showPlatformAlert(e.message || "Could not delete post.", { title: "Delete Error", tone: "error" });
     }
   };
 

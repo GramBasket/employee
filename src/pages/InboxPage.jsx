@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bell, CheckCheck, Loader2, Mail, MailCheck, Reply, Send } from "lucide-react";
 import { markNotificationsRead, replyOfficialMail } from "../services/api";
+import { showPlatformAlert } from "../components/PlatformDialog";
 
 export default function InboxPage({
   token,
@@ -58,7 +59,7 @@ export default function InboxPage({
       setReplyDrafts((prev) => ({ ...prev, [mailId]: "" }));
       if (onNotificationsChange) onNotificationsChange();
     } catch (err) {
-      alert(err.message || "Could not send mail reply.");
+      await showPlatformAlert(err.message || "Could not send mail reply.", { title: "Mail Error", tone: "error" });
     } finally {
       setSendingMailId(null);
     }
@@ -81,14 +82,10 @@ export default function InboxPage({
           </button>
           <button
             type="button"
-            onClick={() => setTab("mails")}
-            className={`px-4 py-2 rounded-xl font-bold inline-flex items-center gap-1.5 transition ${
-              tab === "mails"
-                ? "bg-brand-600 text-white"
-                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-            }`}
+            onClick={() => navigate("/mail")}
+            className="px-4 py-2 rounded-xl font-bold inline-flex items-center gap-1.5 transition bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100"
           >
-            <Mail className="w-4 h-4" /> Official Mails ({mailList.length})
+            <Mail className="w-4 h-4" /> Open GramBasket Mail ({mailList.length})
           </button>
         </div>
 

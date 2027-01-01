@@ -1,7 +1,6 @@
 /**
  * Authenticated WebSocket client for `/ws/employee/?token=<jwt>`.
- * Powers real-time notification alerts, Teams presence updates,
- * live chat messages, and WebRTC call signaling with lossless pub/sub listeners.
+ * Powers real-time notification alerts and live workspace sync.
  */
 import { API_BASE } from "./env";
 

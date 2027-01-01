@@ -233,8 +233,21 @@ export default function ProfilePage({
 
           {/* Beside Portrait: Minimal Executive Identity Details Only */}
           <div className="flex-1 text-center sm:text-left space-y-2.5 min-w-0">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
-              <BadgeCheck className="w-3.5 h-3.5" /> Verified Employee Profile
+            <div
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-[10px] font-extrabold uppercase tracking-wider ${
+                profile?.onboarding_review_status === "pending_hr"
+                  ? "text-amber-300"
+                  : profile?.onboarding_review_status === "rejected"
+                  ? "text-rose-300"
+                  : "text-emerald-300"
+              }`}
+            >
+              <BadgeCheck className="w-3.5 h-3.5" />
+              {profile?.onboarding_review_status === "pending_hr"
+                ? "Submitted — Pending HR Verification"
+                : profile?.onboarding_review_status === "rejected"
+                ? "HR Rejected — Update Required"
+                : "Verified Employee Profile"}
             </div>
 
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white truncate">

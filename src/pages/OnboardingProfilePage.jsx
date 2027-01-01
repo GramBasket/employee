@@ -18,7 +18,9 @@ import ThemeToggle from "../components/ThemeToggle";
 
 export default function OnboardingProfilePage({ token, profile, onCompleted, onLogout }) {
   const [fullName, setFullName] = useState(profile?.full_name || "");
-  const [email, setEmail] = useState(profile?.email || profile?.work_email || "");
+  const [email, setEmail] = useState(
+    profile?.official_mail_address || profile?.work_email || profile?.email || ""
+  );
   const [personalEmail, setPersonalEmail] = useState(profile?.personal_email || "");
   const [phone, setPhone] = useState(profile?.phone || "");
   const [alternatePhone, setAlternatePhone] = useState(profile?.alternate_phone || "");
@@ -178,6 +180,50 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
 
       <main className="flex-1 w-full max-w-4xl mx-auto px-4 py-6">
         <form onSubmit={handleSubmit} className="space-y-6">
+          {/* HR Onboarding Rejection Notice (if HR requested re-submission) */}
+          {profile?.onboarding_review_status === "rejected" && (
+            <div className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-900 space-y-2 shadow-sm text-xs">
+              <div className="font-extrabold text-sm flex items-center gap-2">
+                HR Requested Re-Submission of Your Onboarding Details
+              </div>
+              {profile?.onboarding_review_note && (
+                <p className="font-semibold text-rose-800">
+                  HR Review Note: {profile.onboarding_review_note}
+                </p>
+              )}
+              {Array.isArray(profile?.onboarding_rejected_fields) &&
+                profile.onboarding_rejected_fields.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold">Flagged sections to correct:</span>
+                    {profile.onboarding_rejected_fields.map((sec) => (
+                      <span
+                        key={sec}
+                        className="px-2.5 py-0.5 rounded-full bg-rose-200 text-rose-900 font-extrabold uppercase text-[10px]"
+                      >
+                        {sec.replace(/_/g, " ")}
+                      </span>
+                    ))}
+                  </div>
+                )}
+            </div>
+          )}
+
+          {/* Read-only HR-entered Summary Card */}
+          <div className="p-4 rounded-2xl bg-indigo-50/80 border border-indigo-200 text-xs flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="font-extrabold text-indigo-950">HR-Provisioned Appointment Details</div>
+              <div className="text-[11px] text-indigo-800 mt-0.5">
+                Position: <strong>{profile?.position_label || profile?.designation}</strong> • Dept:{" "}
+                <strong>{profile?.department}</strong> • Salary:{" "}
+                <strong>₹{profile?.monthly_salary || "0"}</strong> • Official Mail:{" "}
+                <strong>{profile?.email || profile?.work_email}</strong>
+              </div>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-white border border-indigo-200 font-mono font-bold text-indigo-700">
+              {profile?.employee_code}
+            </span>
+          </div>
+
           {error && (
             <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
               {error}
@@ -185,7 +231,7 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
           )}
 
           {/* 1. Personal Details & Photo Upload */}
-          <section className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-card space-y-4 text-xs">
+          <section className={`bg-white rounded-2xl border p-5 sm:p-6 shadow-card space-y-4 text-xs ${(profile?.onboarding_rejected_fields || []).includes("personal_photo") ? "border-rose-400 ring-2 ring-rose-300" : "border-slate-200"}`}>
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <UserCheck className="w-4 h-4 text-brand-600" />
@@ -239,13 +285,12 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Official Email Address *</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Official Mail (Auto-Assigned)</label>
                   <input
                     type="email"
-                    required
+                    readOnly
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-100 text-slate-600 font-mono font-semibold cursor-not-allowed"
                   />
                 </div>
                 <div>
@@ -341,7 +386,7 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
           </section>
 
           {/* 2. Highest Qualification & Marksheet / Provisional Upload */}
-          <section className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-card space-y-4 text-xs">
+          <section className={`bg-white rounded-2xl border p-5 sm:p-6 shadow-card space-y-4 text-xs ${(profile?.onboarding_rejected_fields || []).includes("education_cert") ? "border-rose-400 ring-2 ring-rose-300" : "border-slate-200"}`}>
             <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
               <GraduationCap className="w-4 h-4 text-brand-600" />
               <h2 className="text-sm font-extrabold text-slate-900">
@@ -472,7 +517,7 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
           </section>
 
           {/* 3. Present & Permanent Address */}
-          <section className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-card space-y-4 text-xs">
+          <section className={`bg-white rounded-2xl border p-5 sm:p-6 shadow-card space-y-4 text-xs ${(profile?.onboarding_rejected_fields || []).includes("address") ? "border-rose-400 ring-2 ring-rose-300" : "border-slate-200"}`}>
             <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
               <MapPin className="w-4 h-4 text-brand-600" />
               <h2 className="text-sm font-extrabold text-slate-900">
@@ -522,7 +567,7 @@ export default function OnboardingProfilePage({ token, profile, onCompleted, onL
           </section>
 
           {/* 4. Professional Skills & Work Experience + Banking / Statutory Details */}
-          <section className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-card space-y-4 text-xs">
+          <section className={`bg-white rounded-2xl border p-5 sm:p-6 shadow-card space-y-4 text-xs ${((profile?.onboarding_rejected_fields || []).includes("banking_kyc") || (profile?.onboarding_rejected_fields || []).includes("skills_experience")) ? "border-rose-400 ring-2 ring-rose-300" : "border-slate-200"}`}>
             <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
               <Briefcase className="w-4 h-4 text-brand-600" />
               <h2 className="text-sm font-extrabold text-slate-900">

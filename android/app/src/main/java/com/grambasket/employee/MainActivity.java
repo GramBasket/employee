@@ -261,7 +261,7 @@ public class MainActivity extends BridgeActivity {
                     "Employee Hub Alerts",
                     NotificationManager.IMPORTANCE_HIGH
                 );
-                channel.setDescription("Attendance, leave, chat, and official workspace notifications");
+                channel.setDescription("Attendance, leave, work, and official workspace notifications");
                 channel.setShowBadge(true);
                 channel.enableVibration(true);
                 channel.enableLights(true);
@@ -282,9 +282,6 @@ public class MainActivity extends BridgeActivity {
         List<String> needed = new ArrayList<>();
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             needed.add(Manifest.permission.CAMERA);
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            needed.add(Manifest.permission.RECORD_AUDIO);
         }
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {

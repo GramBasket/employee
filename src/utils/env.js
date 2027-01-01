@@ -47,10 +47,5 @@ export function resolvePublicAppUrl() {
   return "https://employee.grambasket.in";
 }
 
-export function buildMeetShareUrl(callId) {
-  if (!callId) return resolvePublicAppUrl();
-  return `${resolvePublicAppUrl()}/meet/${encodeURIComponent(callId)}`;
-}
-
 export const API_BASE = resolveApiBase();
 export const PUBLIC_APP_URL = resolvePublicAppUrl();

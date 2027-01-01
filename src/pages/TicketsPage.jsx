@@ -9,6 +9,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { createTicket, fetchMyTickets, replyTicket } from "../services/api";
+import { showPlatformAlert } from "../components/PlatformDialog";
 
 const CATEGORIES = [
   { value: "attendance", label: "Attendance & Punch Regularization" },
@@ -125,7 +126,7 @@ export default function TicketsPage({ token, profile, lastWsEvent = null, onTick
       setSelected(updated);
       setReplyText("");
     } catch (e2) {
-      alert(e2.message || "Failed to send message.");
+      showPlatformAlert(e2.message || "Failed to send message.", { title: "Ticket Error", tone: "error" });
     } finally {
       setSendingReply(false);
     }

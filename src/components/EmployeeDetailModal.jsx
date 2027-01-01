@@ -37,9 +37,15 @@ import {
   hrMarkAttendance,
   hrResetEmployeeMfa,
   hrResendOnboarding,
+  hrReviewOnboardingSubmission,
   hrUpdateStaff,
   managerRemoveWarning,
 } from "../services/api";
+import {
+  showPlatformAlert,
+  showPlatformConfirm,
+  showPlatformPrompt,
+} from "./PlatformDialog";
 
 const EXECUTIVE_POSITIONS = new Set(["ceo", "founder", "cfo", "coo", "cto", "director", "admin"]);
 const HR_POSITIONS = new Set(["hr_executive", "hr_manager", "hr_supervisor"]);
@@ -177,6 +183,7 @@ export default function EmployeeDetailModal({
   onEmployeeUpdated,
   onOpenPromote,
   onOpenShiftChain,
+  isFullPage = true,
 }) {
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -357,7 +364,7 @@ export default function EmployeeDetailModal({
       await loadDetail(month);
       if (onEmployeeUpdated) onEmployeeUpdated(res.employee || res);
     } catch (e2) {
-      alert(e2.message || "Could not update position level.");
+      showPlatformAlert(e2.message || "Could not update position level.", { title: "Update Error", tone: "error" });
     } finally {
       setSavingPromote(false);
     }
@@ -379,7 +386,7 @@ export default function EmployeeDetailModal({
       await loadDetail(month);
       if (onEmployeeUpdated) onEmployeeUpdated(updated);
     } catch (e2) {
-      alert(e2.message || "Could not update employee profile.");
+      showPlatformAlert(e2.message || "Could not update employee profile.", { title: "Save Error", tone: "error" });
     } finally {
       setSavingEdit(false);
     }
@@ -390,11 +397,11 @@ export default function EmployeeDetailModal({
     if (!emp) return;
     if (attForm.status === "on_leave") {
       if (!attForm.leave_type) {
-        alert("Please select which Leave Type to deduct.");
+        showPlatformAlert("Please select which Leave Type to deduct.", { title: "Leave Type Required", tone: "warning" });
         return;
       }
       if (!attForm.leave_reason || attForm.leave_reason.trim().length < 3) {
-        alert("Please enter the Leave Purpose / Reason.");
+        showPlatformAlert("Please enter the Leave Purpose / Reason.", { title: "Reason Required", tone: "warning" });
         return;
       }
     }
@@ -424,16 +431,17 @@ export default function EmployeeDetailModal({
       await loadDetail(month);
       if (onEmployeeUpdated) onEmployeeUpdated();
     } catch (e2) {
-      alert(e2.message || "Could not save attendance.");
+      showPlatformAlert(e2.message || "Could not save attendance.", { title: "Attendance Error", tone: "error" });
     } finally {
       setSavingAtt(false);
     }
   };
 
   const handleLeaveAction = async (lv, decision) => {
-    const note = prompt(
+    const note = await showPlatformPrompt(
       `Confirm ${decision.toUpperCase()} for ${emp?.full_name}'s ${lv.leave_type} leave (${lv.start_date} to ${lv.end_date}):`,
-      decision === "approved" ? "Approved" : "Rejected"
+      decision === "approved" ? "Approved" : "Rejected",
+      { title: `Leave ${decision.toUpperCase()}`, confirmLabel: `Confirm ${decision.toUpperCase()}` }
     );
     if (note === null) return;
     try {
@@ -441,14 +449,15 @@ export default function EmployeeDetailModal({
       await loadDetail(month);
       if (onEmployeeUpdated) onEmployeeUpdated();
     } catch (e2) {
-      alert(e2.message || "Could not update leave.");
+      showPlatformAlert(e2.message || "Could not update leave.", { title: "Leave Error", tone: "error" });
     }
   };
 
   const handleAttReqAction = async (reqItem, decision) => {
-    const note = prompt(
+    const note = await showPlatformPrompt(
       `Note for ${decision.toUpperCase()} (${reqItem.date}):`,
-      decision === "approved" ? "Approved" : "Rejected"
+      decision === "approved" ? "Approved" : "Rejected",
+      { title: "Attendance Request Decision", confirmLabel: "Submit Decision" }
     );
     if (note === null) return;
     try {
@@ -456,15 +465,16 @@ export default function EmployeeDetailModal({
       await loadDetail(month);
       if (onEmployeeUpdated) onEmployeeUpdated();
     } catch (e2) {
-      alert(e2.message || "Could not process request.");
+      showPlatformAlert(e2.message || "Could not process request.", { title: "Request Error", tone: "error" });
     }
   };
 
   const handleOtAction = async (rec, approved) => {
     const otInput = approved
-      ? prompt(
+      ? await showPlatformPrompt(
           `Approve OT hours for ${rec.date} (Candidate: ${rec.overtime_candidate_hours}h):`,
-          String(rec.overtime_candidate_hours || "1.00")
+          String(rec.overtime_candidate_hours || "1.00"),
+          { title: "Approve Overtime Hours", confirmLabel: "Approve OT", required: true }
         )
       : "0";
     if (otInput === null) return;
@@ -477,47 +487,93 @@ export default function EmployeeDetailModal({
       await loadDetail(month);
       if (onEmployeeUpdated) onEmployeeUpdated();
     } catch (e2) {
-      alert(e2.message || "Could not update OT.");
+      showPlatformAlert(e2.message || "Could not update OT.", { title: "OT Error", tone: "error" });
     }
   };
 
   const handleToggleActive = async () => {
     if (!emp) return;
-    if (!confirm(`${emp.is_active ? "Suspend" : "Activate"} ${emp.full_name} (${emp.employee_code})?`)) return;
+    const ok = await showPlatformConfirm(
+      `${emp.is_active ? "Suspend" : "Activate"} ${emp.full_name} (${emp.employee_code})?`,
+      {
+        title: emp.is_active ? "Suspend Account" : "Activate Account",
+        confirmLabel: emp.is_active ? "Suspend" : "Activate",
+        tone: emp.is_active ? "error" : "info",
+      }
+    );
+    if (!ok) return;
     try {
       const updated = await hrUpdateStaff(token, emp.id, { is_active: !emp.is_active });
       await loadDetail(month);
       if (onEmployeeUpdated) onEmployeeUpdated(updated);
     } catch (e2) {
-      alert(e2.message);
+      showPlatformAlert(e2.message, { title: "Status Update Failed", tone: "error" });
     }
   };
 
   const handleResetMfa = async () => {
     if (!emp) return;
-    if (!confirm(`Reset Google Authenticator MFA for ${emp.full_name}?`)) return;
+    const ok = await showPlatformConfirm(
+      `Reset Google Authenticator MFA for ${emp.full_name}?`,
+      { title: "Reset MFA", confirmLabel: "Reset MFA" }
+    );
+    if (!ok) return;
     try {
       const res = await hrResetEmployeeMfa(token, emp.id);
-      alert(res.detail || "MFA reset.");
+      await showPlatformAlert(res.detail || "MFA reset.", { title: "MFA Reset", tone: "success" });
       await loadDetail(month);
       if (onEmployeeUpdated) onEmployeeUpdated(res.employee);
     } catch (e2) {
-      alert(e2.message);
+      showPlatformAlert(e2.message, { title: "MFA Reset Failed", tone: "error" });
     }
   };
 
   const handleResendMail = async () => {
     if (!emp) return;
-    if (!confirm(`Generate a new temporary password and resend onboarding mail to ${emp.email}?`)) return;
+    const ok = await showPlatformConfirm(
+      `Generate a new temporary password and resend onboarding mail to ${emp.email}?`,
+      { title: "Resend Onboarding Credentials", confirmLabel: "Generate & Send" }
+    );
+    if (!ok) return;
     try {
       const res = await hrResendOnboarding(token, emp.id);
-      alert(
-        `Temporary Password: ${res.temp_password}\nEmail Status: ${res.onboarding_email_status}`
+      await showPlatformAlert(
+        `Temporary Password: ${res.temp_password}\nEmail Status: ${res.onboarding_email_status}`,
+        { title: "Credentials Dispatched", tone: "success" }
       );
       await loadDetail(month);
       if (onEmployeeUpdated) onEmployeeUpdated(res.employee);
     } catch (e2) {
-      alert(e2.message);
+      showPlatformAlert(e2.message, { title: "Dispatch Failed", tone: "error" });
+    }
+  };
+
+  const handleOnboardingVerifyDecision = async (decision, rejectedFields = []) => {
+    if (!emp) return;
+    const note =
+      decision === "approved"
+        ? await showPlatformPrompt(
+            `Approve onboarding profile and documents for ${emp.full_name}?`,
+            "Verified and approved by HR.",
+            { title: "Approve Onboarding Details", confirmLabel: "Approve" }
+          )
+        : await showPlatformPrompt(
+            `Reason for rejecting ${emp.full_name}'s onboarding submission (employee will re-fill):`,
+            "Please re-check and re-submit highlighted details.",
+            { title: "Reject Onboarding Submission", confirmLabel: "Reject & Request Re-fill", multiline: true, required: true }
+          );
+    if (note === null) return;
+    try {
+      const res = await hrReviewOnboardingSubmission(token, emp.id, {
+        status: decision,
+        review_note: note,
+        rejected_fields: rejectedFields,
+      });
+      setActionBanner(res.detail || `Onboarding ${decision}.`);
+      await loadDetail(month);
+      if (onEmployeeUpdated) onEmployeeUpdated(res.employee);
+    } catch (e2) {
+      showPlatformAlert(e2.message || "Could not submit onboarding review.", { title: "Verification Error", tone: "error" });
     }
   };
 
@@ -526,12 +582,53 @@ export default function EmployeeDetailModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm overflow-y-auto p-3 sm:p-6 flex items-start justify-center"
-      onClick={onClose}
+      className={
+        isFullPage
+          ? "w-full space-y-4 text-xs"
+          : "fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm overflow-y-auto p-3 sm:p-6 flex items-start justify-center"
+      }
+      onClick={isFullPage ? undefined : onClose}
     >
+      {isFullPage && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200 hover:border-brand-400 inline-flex items-center gap-1.5 shadow-sm"
+          >
+            ← Back
+          </button>
+          {emp && (
+            <div className="flex items-center gap-2">
+              <span className="px-3 py-1 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono font-bold text-brand-700 dark:text-indigo-300">
+                {emp.employee_code}
+              </span>
+              {emp.onboarding_review_status && (
+                <span
+                  className={`px-3 py-1 rounded-full text-[10px] font-extrabold uppercase border ${
+                    emp.onboarding_review_status === "approved"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : emp.onboarding_review_status === "rejected"
+                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                      : emp.onboarding_review_status === "pending_hr"
+                      ? "bg-amber-50 text-amber-800 border-amber-200"
+                      : "bg-slate-100 text-slate-600 border-slate-200"
+                  }`}
+                >
+                  Onboarding: {emp.onboarding_review_status_label || emp.onboarding_review_status}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-5xl bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden text-xs my-auto animate-scaleIn"
+        className={`w-full ${
+          isFullPage
+            ? "bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-card"
+            : "max-w-5xl bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-2xl my-auto animate-scaleIn"
+        } overflow-hidden text-xs`}
       >
         {/* Top Modal Header */}
         <div className="bg-gradient-to-r from-slate-900 via-brand-900 to-indigo-900 text-white p-5 sm:p-6">
@@ -780,7 +877,42 @@ export default function EmployeeDetailModal({
               })}
             </div>
 
-            <div className="p-5 sm:p-6 max-h-[68vh] overflow-y-auto space-y-5">
+            <div className={isFullPage ? "p-5 sm:p-6 space-y-5" : "p-5 sm:p-6 max-h-[68vh] overflow-y-auto space-y-5"}>
+              {perms.can_verify_onboarding && emp.onboarding_review_status === "pending_hr" && (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-extrabold text-amber-900 text-sm">
+                      HR Verification Pending — Employee Onboarding Submission
+                    </div>
+                    <p className="text-[11px] text-amber-800 mt-0.5">
+                      Review personal details, addresses, education certificate, and bank/KYC info before approving or requesting re-submission.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOnboardingVerifyDecision("approved")}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1"
+                    >
+                      <Check className="w-3.5 h-3.5" /> Approve Onboarding
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleOnboardingVerifyDecision("rejected", [
+                          "personal_photo",
+                          "education_cert",
+                          "address",
+                          "banking_kyc",
+                        ])
+                      }
+                      className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1"
+                    >
+                      <X className="w-3.5 h-3.5" /> Reject (Re-fill)
+                    </button>
+                  </div>
+                </div>
+              )}
               {err && (
                 <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-bold">
                   {err}
@@ -1786,13 +1918,17 @@ export default function EmployeeDetailModal({
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  if (!window.confirm(`Remove '${w.warning_type_label}' warning from ${w.date}?`)) return;
+                                  const ok = await showPlatformConfirm(
+                                    `Remove '${w.warning_type_label}' warning from ${w.date}?`,
+                                    { title: "Remove Warning", confirmLabel: "Remove" }
+                                  );
+                                  if (!ok) return;
                                   try {
                                     await managerRemoveWarning(token, w.id, "Cleared by Manager");
                                     await loadDetail(month);
                                     onEmployeeUpdated?.();
                                   } catch (err) {
-                                    alert(err.message || "Could not remove warning.");
+                                    showPlatformAlert(err.message || "Could not remove warning.", { title: "Warning Error", tone: "error" });
                                   }
                                 }}
                                 className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-[10px] font-bold inline-flex items-center gap-1 shrink-0 transition"

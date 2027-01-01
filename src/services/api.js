@@ -810,11 +810,21 @@ export async function fetchNotifications(token) {
   return data;
 }
 
-export async function markNotificationsRead(token, notificationId = null) {
+export async function markNotificationsRead(token, notificationId = null, sectionFilter = null) {
+  const bodyObj = notificationId
+    ? { notification_id: notificationId }
+    : sectionFilter
+    ? {
+        ...(sectionFilter.linkPath ? { link_path: sectionFilter.linkPath } : {}),
+        ...(sectionFilter.linkPaths ? { link_paths: sectionFilter.linkPaths } : {}),
+        ...(sectionFilter.notifType ? { notif_type: sectionFilter.notifType } : {}),
+        ...(sectionFilter.notifTypes ? { notif_types: sectionFilter.notifTypes } : {}),
+      }
+    : {};
   const { ok, status, data } = await secureRequest(`${API_BASE}/employees/notifications/`, {
     method: "POST",
     token,
-    bodyObj: notificationId ? { notification_id: notificationId } : {},
+    bodyObj,
     encryptRequest: true,
     encryptResponse: true,
     apiBase: API_BASE,
@@ -823,30 +833,160 @@ export async function markNotificationsRead(token, notificationId = null) {
   return data;
 }
 
-export async function fetchOfficialMails(token) {
-  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/mails/`, {
+export async function fetchInternalMailDirectory(token, q = "") {
+  const qs = q ? `?q=${encodeURIComponent(q)}` : "";
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/mails/directory/${qs}`, {
     token,
     encryptResponse: true,
     apiBase: API_BASE,
+    dedupe: false,
   });
-  if (!ok) throw apiErr(data.detail || "Failed to load official mails.", status);
+  if (!ok) throw apiErr(data.detail || "Failed to load internal mail directory.", status);
+  return data;
+}
+
+export async function fetchOfficialMails(token, { folder = "", category = "", q = "" } = {}) {
+  const params = new URLSearchParams();
+  if (folder) params.set("folder", folder);
+  if (category && category !== "all") params.set("category", category);
+  if (q && q.trim()) params.set("q", q.trim());
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/mails/${suffix}`, {
+    token,
+    encryptResponse: true,
+    apiBase: API_BASE,
+    dedupe: false,
+  });
+  if (!ok) throw apiErr(data.detail || "Failed to load internal mails.", status);
+  if (folder) return data;
   return data.mails || [];
 }
 
-export async function replyOfficialMail(token, mailId, body) {
+export async function sendInternalMail(token, payload) {
+  const attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
+  let reqOptions;
+  if (attachments.length > 0) {
+    const fd = new FormData();
+    if (payload.draft_id) fd.append("draft_id", String(payload.draft_id));
+    if (payload.is_draft) fd.append("is_draft", "true");
+    fd.append("to_emails", JSON.stringify(payload.to_emails || []));
+    fd.append("cc_emails", JSON.stringify(payload.cc_emails || []));
+    fd.append("bcc_emails", JSON.stringify(payload.bcc_emails || []));
+    fd.append("subject", payload.subject || "");
+    fd.append("body", payload.body || "");
+    fd.append("category", payload.category || "general");
+    attachments.forEach((f) => fd.append("attachments", f));
+    reqOptions = { method: "POST", token, rawBody: fd, encryptResponse: true, apiBase: API_BASE };
+  } else {
+    reqOptions = {
+      method: "POST",
+      token,
+      bodyObj: {
+        ...(payload.draft_id ? { draft_id: payload.draft_id } : {}),
+        ...(payload.is_draft ? { is_draft: true } : {}),
+        to_emails: payload.to_emails || [],
+        cc_emails: payload.cc_emails || [],
+        bcc_emails: payload.bcc_emails || [],
+        subject: payload.subject || "",
+        body: payload.body || "",
+        category: payload.category || "general",
+      },
+      encryptRequest: true,
+      encryptResponse: true,
+      apiBase: API_BASE,
+    };
+  }
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/mails/`, reqOptions);
+  if (!ok) throw apiErr(extractErrMessage(data, "Could not send mail."), status);
+  return data.mail;
+}
+
+export async function replyOfficialMail(token, mailId, payloadOrBody) {
+  const payload =
+    typeof payloadOrBody === "string"
+      ? { body: payloadOrBody, reply_type: "reply" }
+      : payloadOrBody || {};
+  const attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
+  let reqOptions;
+  if (attachments.length > 0) {
+    const fd = new FormData();
+    fd.append("body", payload.body || "");
+    fd.append("reply_type", payload.reply_type || "reply");
+    if (payload.to_emails) fd.append("to_emails", JSON.stringify(payload.to_emails));
+    if (payload.cc_emails) fd.append("cc_emails", JSON.stringify(payload.cc_emails));
+    attachments.forEach((f) => fd.append("attachments", f));
+    reqOptions = { method: "POST", token, rawBody: fd, encryptResponse: true, apiBase: API_BASE };
+  } else {
+    reqOptions = {
+      method: "POST",
+      token,
+      bodyObj: {
+        body: payload.body || "",
+        reply_type: payload.reply_type || "reply",
+        ...(payload.to_emails ? { to_emails: payload.to_emails } : {}),
+        ...(payload.cc_emails ? { cc_emails: payload.cc_emails } : {}),
+      },
+      encryptRequest: true,
+      encryptResponse: true,
+      apiBase: API_BASE,
+    };
+  }
   const { ok, status, data } = await secureRequest(
     `${API_BASE}/employees/mails/${mailId}/reply/`,
+    reqOptions
+  );
+  if (!ok) throw apiErr(extractErrMessage(data, "Could not send mail reply."), status);
+  return data.mail;
+}
+
+export async function updateMailState(token, mailId, action) {
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/mails/${mailId}/state/`,
     {
       method: "POST",
       token,
-      bodyObj: { body },
+      bodyObj: { action },
       encryptRequest: true,
       encryptResponse: true,
       apiBase: API_BASE,
     }
   );
-  if (!ok) throw apiErr(data.detail || "Failed to send mail reply.", status);
-  return data.mail;
+  if (!ok) throw apiErr(data.detail || "Failed to update mail state.", status);
+  return data;
+}
+
+export async function bulkUpdateMailState(token, mailIds, action) {
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/mails/bulk-state/`,
+    {
+      method: "POST",
+      token,
+      bodyObj: { mail_ids: mailIds, action },
+      encryptRequest: true,
+      encryptResponse: true,
+      apiBase: API_BASE,
+    }
+  );
+  if (!ok) throw apiErr(data.detail || "Failed to update mails.", status);
+  return data;
+}
+
+export async function fetchMailAttachmentBlob(token, attachmentId, inline = true) {
+  const res = await fetch(
+    `${API_BASE}/employees/mails/attachments/${attachmentId}/download/?inline=${inline ? 1 : 0}`,
+    {
+      headers: { ...authHeaderFor(token) },
+    }
+  );
+  if (!res.ok) {
+    throw apiErr("Could not download mail attachment.", res.status);
+  }
+  const blob = await res.blob();
+  return {
+    blob,
+    url: URL.createObjectURL(blob),
+    contentType: res.headers.get("Content-Type") || blob.type || "application/octet-stream",
+  };
 }
 
 export async function hrFetchProfileRequests(token) {
@@ -880,21 +1020,8 @@ export async function hrDecideProfileRequest(token, requestId, statusChoice, rev
 
 
 // ==============================================================================
-// PRESENCE, DISCIPLINE, MANAGER CONTROLS, CHAT, GROUPS & CALLS APIs
+// DISCIPLINE, MANAGER CONTROLS & BLOGS APIs
 // ==============================================================================
-
-export async function updatePresenceStatus(token, presenceStatus, presenceNote = "") {
-  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/presence/`, {
-    method: "POST",
-    token,
-    bodyObj: { presence_status: presenceStatus, presence_note: presenceNote },
-    encryptRequest: true,
-    encryptResponse: true,
-    apiBase: API_BASE,
-  });
-  if (!ok) throw apiErr(data.detail || "Could not update presence status.", status);
-  return data;
-}
 
 export async function fetchDisciplineSummary(token) {
   const { ok, status, data } = await secureRequest(`${API_BASE}/employees/discipline/`, {
@@ -955,200 +1082,6 @@ export async function managerRemoveWarning(token, warningId, note = "") {
   return data;
 }
 
-export async function fetchChatDirectory(token, q = "") {
-  const qs = q ? `?q=${encodeURIComponent(q)}` : "";
-  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/chat/directory/${qs}`, {
-    token,
-    encryptResponse: true,
-    apiBase: API_BASE,
-    dedupe: false,
-  });
-  if (!ok) throw apiErr(data.detail || "Could not load employee directory.", status);
-  return data.directory || [];
-}
-
-export async function fetchChatRooms(token) {
-  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/chat/rooms/`, {
-    token,
-    encryptResponse: true,
-    apiBase: API_BASE,
-    dedupe: false,
-  });
-  if (!ok) throw apiErr(data.detail || "Could not load chats.", status);
-  return data.rooms || [];
-}
-
-export async function createOrOpenDmRoom(token, peerId) {
-  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/chat/rooms/`, {
-    method: "POST",
-    token,
-    bodyObj: { room_type: "dm", peer_id: peerId },
-    encryptRequest: true,
-    encryptResponse: true,
-    apiBase: API_BASE,
-  });
-  if (!ok) throw apiErr(data.detail || "Could not start direct message.", status);
-  return data.room;
-}
-
-export async function createGroupChat(token, name, memberIds, description = "") {
-  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/chat/rooms/`, {
-    method: "POST",
-    token,
-    bodyObj: { room_type: "group", name, member_ids: memberIds, description },
-    encryptRequest: true,
-    encryptResponse: true,
-    apiBase: API_BASE,
-  });
-  if (!ok) throw apiErr(data.detail || "Could not create group chat.", status);
-  return data.room;
-}
-
-export async function updateGroupChat(token, roomId, payload) {
-  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/chat/rooms/${roomId}/`, {
-    method: "PATCH",
-    token,
-    bodyObj: payload,
-    encryptRequest: true,
-    encryptResponse: true,
-    apiBase: API_BASE,
-  });
-  if (!ok) throw apiErr(data.detail || "Could not update group chat.", status);
-  return data.room;
-}
-
-export async function fetchChatMessages(token, roomId) {
-  const { ok, status, data } = await secureRequest(
-    `${API_BASE}/employees/chat/rooms/${roomId}/messages/`,
-    {
-      token,
-      encryptResponse: true,
-      apiBase: API_BASE,
-      dedupe: false,
-    }
-  );
-  if (!ok) throw apiErr(data.detail || "Could not load messages.", status);
-  return data.messages || [];
-}
-
-export async function sendChatMessage(token, roomId, { body = "", file = null, replyTo = null }) {
-  const isMultipart = Boolean(file);
-  let reqOptions;
-  if (isMultipart) {
-    const fd = new FormData();
-    if (body) fd.append("body", body);
-    if (replyTo) fd.append("reply_to", String(replyTo));
-    fd.append("attachment", file);
-    reqOptions = { method: "POST", token, rawBody: fd, encryptResponse: true, apiBase: API_BASE };
-  } else {
-    reqOptions = {
-      method: "POST",
-      token,
-      bodyObj: { body, ...(replyTo ? { reply_to: replyTo } : {}) },
-      encryptRequest: true,
-      encryptResponse: true,
-      apiBase: API_BASE,
-    };
-  }
-  const { ok, status, data } = await secureRequest(
-    `${API_BASE}/employees/chat/rooms/${roomId}/messages/`,
-    reqOptions
-  );
-  if (!ok) throw apiErr(extractErrMessage(data, "Could not send message."), status);
-  return data.message;
-}
-
-export async function markChatRoomRead(token, roomId) {
-  await secureRequest(`${API_BASE}/employees/chat/rooms/${roomId}/read/`, {
-    method: "POST",
-    token,
-    bodyObj: {},
-    encryptRequest: true,
-    encryptResponse: false,
-    apiBase: API_BASE,
-  }).catch(() => {});
-}
-
-export async function fetchChatAttachmentBlob(token, messageId, inline = true) {
-  const res = await fetch(
-    `${API_BASE}/employees/chat/messages/${messageId}/download/?inline=${inline ? 1 : 0}`,
-    {
-      headers: { ...authHeaderFor(token) },
-    }
-  );
-  if (!res.ok) {
-    throw apiErr("Could not download chat attachment.", res.status);
-  }
-  const blob = await res.blob();
-  return {
-    blob,
-    url: URL.createObjectURL(blob),
-    contentType: res.headers.get("Content-Type") || blob.type || "application/octet-stream",
-  };
-}
-
-export async function fetchCallIceServers(token) {
-  const fallback = [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-    { urls: "stun:stun.cloudflare.com:3478" },
-  ];
-  try {
-    const { ok, data } = await secureRequest(`${API_BASE}/employees/calls/ice-servers/`, {
-      token,
-      encryptResponse: true,
-      apiBase: API_BASE,
-      dedupe: false,
-    });
-    if (ok && Array.isArray(data?.iceServers) && data.iceServers.length > 0) {
-      return data.iceServers;
-    }
-  } catch {
-    // use fallback STUN list
-  }
-  return fallback;
-}
-
-export async function fetchActiveCalls(token) {
-  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/calls/`, {
-    token,
-    encryptResponse: true,
-    apiBase: API_BASE,
-    dedupe: false,
-  });
-  if (!ok) throw apiErr(data.detail || "Could not load active calls.", status);
-  return data.calls || [];
-}
-
-export async function startCallSession(token, payload) {
-  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/calls/start/`, {
-    method: "POST",
-    token,
-    bodyObj: payload,
-    encryptRequest: true,
-    encryptResponse: true,
-    apiBase: API_BASE,
-  });
-  if (!ok) throw apiErr(data.detail || "Could not start call.", status);
-  return data.call;
-}
-
-export async function actOnCallSession(token, callId, action, extra = {}) {
-  const { ok, status, data } = await secureRequest(
-    `${API_BASE}/employees/calls/${encodeURIComponent(callId)}/action/`,
-    {
-      method: "POST",
-      token,
-      bodyObj: { action, ...extra },
-      encryptRequest: true,
-      encryptResponse: true,
-      apiBase: API_BASE,
-    }
-  );
-  if (!ok) throw apiErr(data.detail || "Could not update call.", status);
-  return data.call;
-}
-
 export async function fetchBlogPosts(token, { platform = "all", q = "" } = {}) {
   const qs = new URLSearchParams();
   if (platform && platform !== "all") qs.set("platform", platform);
@@ -1198,5 +1131,176 @@ export async function deleteBlogPost(token, pk) {
     apiBase: API_BASE,
   });
   if (!ok) throw apiErr(data.detail || "Could not delete blog post.", status);
+  return true;
+}
+
+// ==============================================================================
+// ONBOARDING VERIFICATION, HOLIDAYS (CASUAL/OPTIONAL), CALENDAR & TEAM CALENDARS
+// ==============================================================================
+
+export async function hrFetchOnboardingReviews(token, statusFilter = "") {
+  const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : "";
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/hr/onboarding-reviews/${qs}`,
+    { token, encryptResponse: true, apiBase: API_BASE, dedupe: false }
+  );
+  if (!ok) throw apiErr(data.detail || "Could not load onboarding reviews.", status);
+  return data.submissions || [];
+}
+
+export async function hrReviewOnboardingSubmission(token, pk, payload) {
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/hr/onboarding-reviews/${pk}/`,
+    {
+      method: "PATCH",
+      token,
+      bodyObj: payload,
+      encryptRequest: true,
+      encryptResponse: true,
+      apiBase: API_BASE,
+    }
+  );
+  if (!ok) throw apiErr(data.detail || "Could not submit onboarding review.", status);
+  return data;
+}
+
+export async function fetchCompanyHolidays(token, year = "") {
+  const qs = year ? `?year=${encodeURIComponent(year)}` : "";
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/holidays/${qs}`, {
+    token,
+    encryptResponse: true,
+    apiBase: API_BASE,
+    dedupe: false,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not load company holidays.", status);
+  return data;
+}
+
+export async function saveCompanyHoliday(token, payload) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/holidays/`, {
+    method: "POST",
+    token,
+    bodyObj: payload,
+    encryptRequest: true,
+    encryptResponse: true,
+    apiBase: API_BASE,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not save holiday.", status);
+  return data.holiday;
+}
+
+export async function deleteCompanyHoliday(token, pk) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/holidays/${pk}/`, {
+    method: "DELETE",
+    token,
+    encryptResponse: true,
+    apiBase: API_BASE,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not delete holiday.", status);
+  return true;
+}
+
+export async function applyOptionalHoliday(token, holidayId, reason = "") {
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/holidays/optional-requests/`,
+    {
+      method: "POST",
+      token,
+      bodyObj: { holiday_id: holidayId, reason },
+      encryptRequest: true,
+      encryptResponse: true,
+      apiBase: API_BASE,
+    }
+  );
+  if (!ok) throw apiErr(data.detail || "Could not apply for optional holiday.", status);
+  return data.request;
+}
+
+export async function withdrawOptionalHoliday(token, pk) {
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/holidays/optional-requests/${pk}/`,
+    {
+      method: "DELETE",
+      token,
+      encryptResponse: true,
+      apiBase: API_BASE,
+    }
+  );
+  if (!ok) throw apiErr(data.detail || "Could not withdraw optional holiday request.", status);
+  return true;
+}
+
+export async function hrFetchOptionalHolidays(token, statusFilter = "") {
+  const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : "";
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/hr/optional-holidays/${qs}`,
+    { token, encryptResponse: true, apiBase: API_BASE, dedupe: false }
+  );
+  if (!ok) throw apiErr(data.detail || "Could not load optional holiday requests.", status);
+  return data.requests || [];
+}
+
+export async function hrDecideOptionalHoliday(token, pk, decision, reviewNote = "") {
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/hr/optional-holidays/${pk}/`,
+    {
+      method: "PATCH",
+      token,
+      bodyObj: { status: decision, review_note: reviewNote },
+      encryptRequest: true,
+      encryptResponse: true,
+      apiBase: API_BASE,
+    }
+  );
+  if (!ok) throw apiErr(data.detail || "Could not update optional holiday request.", status);
+  return data.request;
+}
+
+export async function fetchTeamAttendanceCalendar(token, { month = "", employeeId = "" } = {}) {
+  const qs = new URLSearchParams();
+  if (month) qs.set("month", month);
+  if (employeeId) qs.set("employee_id", String(employeeId));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const { ok, status, data } = await secureRequest(
+    `${API_BASE}/employees/team/attendance-calendar/${suffix}`,
+    { token, encryptResponse: true, apiBase: API_BASE, dedupe: false }
+  );
+  if (!ok) throw apiErr(data.detail || "Could not load team attendance calendar.", status);
+  return data;
+}
+
+export async function fetchCompanyCalendar(token, month = "") {
+  const qs = month ? `?month=${encodeURIComponent(month)}` : "";
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/calendar/${qs}`, {
+    token,
+    encryptResponse: true,
+    apiBase: API_BASE,
+    dedupe: false,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not load calendar.", status);
+  return data;
+}
+
+export async function createCalendarEvent(token, payload) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/calendar/`, {
+    method: "POST",
+    token,
+    bodyObj: payload,
+    encryptRequest: true,
+    encryptResponse: true,
+    apiBase: API_BASE,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not create calendar event.", status);
+  return data.event;
+}
+
+export async function deleteCalendarEvent(token, pk) {
+  const { ok, status, data } = await secureRequest(`${API_BASE}/employees/calendar/events/${pk}/`, {
+    method: "DELETE",
+    token,
+    encryptResponse: true,
+    apiBase: API_BASE,
+  });
+  if (!ok) throw apiErr(data.detail || "Could not delete calendar event.", status);
   return true;
 }

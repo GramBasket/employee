@@ -420,28 +420,6 @@ html.dark .hover\:text-slate-700:hover {
   }
 }
 
-@keyframes gbtWaveRing {
-  0% {
-    transform: scale(0.95);
-    opacity: 0.78;
-  }
-  70% {
-    transform: scale(1.28);
-    opacity: 0.12;
-  }
-  100% {
-    transform: scale(1.36);
-    opacity: 0;
-  }
-}
-
-.speaking-wave-ring {
-  animation: gbtWaveRing 1.35s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-.speaking-wave-ring-delay {
-  animation: gbtWaveRing 1.35s cubic-bezier(0.22, 1, 0.36, 1) 0.55s infinite;
-}
-
 @keyframes gbtFadeSlideUp {
   0% {
     opacity: 0;

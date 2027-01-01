@@ -1,5 +1,5 @@
 import React from "react";
-import { ClipboardList, Home, Menu, MessageSquare, Video } from "lucide-react";
+import { Bell, ClipboardList, Home, Mail, Menu } from "lucide-react";
 
 export default function AndroidBottomNav({
   activeTab,
@@ -10,9 +10,9 @@ export default function AndroidBottomNav({
 }) {
   const items = [
     { id: "dashboard", label: "Home", icon: Home },
-    { id: "chat", label: "Chat", icon: MessageSquare, badge: unreadBadge },
-    { id: "meet", label: "Meet", icon: Video },
+    { id: "mail", label: "Mail", icon: Mail },
     { id: "work_logs", label: "Tasks", icon: ClipboardList, badge: pendingWorkCount },
+    { id: "inbox", label: "Alerts", icon: Bell, badge: unreadBadge },
   ];
 
   return (

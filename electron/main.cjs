@@ -1,4 +1,4 @@
-const { app, BrowserWindow, nativeImage, Notification, desktopCapturer, ipcMain, screen, session, shell } = require("electron");
+const { app, BrowserWindow, nativeImage, Notification, ipcMain, screen, session, shell } = require("electron");
 const http = require("http");
 const https = require("https");
 const { spawn } = require("child_process");
@@ -15,8 +15,6 @@ app.setName("GramBasket Employee");
 if (process.platform === "win32") {
   app.setAppUserModelId("com.grambasket.employee");
 }
-// Ensure notification chimes and call ringtones always play immediately on PC even before user clicks
-app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -313,14 +311,10 @@ async function createWindow() {
     mainWindow = null;
   });
 
-  // Allow camera, microphone, notifications, and screen share inside Electron app
+  // Allow notifications and clipboard access inside Electron app
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => {
     const allowed = new Set([
-      "media",
-      "audioCapture",
-      "videoCapture",
       "notifications",
-      "display-capture",
       "fullscreen",
       "clipboard-sanitized-write",
     ]);
@@ -328,54 +322,18 @@ async function createWindow() {
   });
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
     const allowed = new Set([
-      "media",
-      "audioCapture",
-      "videoCapture",
-      "mediaKeySystem",
       "notifications",
-      "display-capture",
       "fullscreen",
       "clipboard-sanitized-write",
     ]);
     callback(allowed.has(permission));
   });
 
-  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
-    try {
-      const sources = await desktopCapturer.getSources({ types: ["screen", "window"] });
-      if (sources.length > 0) {
-        callback({ video: sources[0], audio: "loopback" });
-      } else {
-        callback({});
-      }
-    } catch {
-      callback({});
-    }
-  });
-
   const attachChildWindowHandlers = (win) => {
     win.webContents.setWindowOpenHandler(({ url }) => {
       const isInternal = (appBaseUrl && url.startsWith(appBaseUrl)) || (process.env.VITE_DEV_URL && url.startsWith(process.env.VITE_DEV_URL));
       if (isInternal) {
-        return {
-          action: "allow",
-          overrideBrowserWindowOptions: {
-            width: 1240,
-            height: 780,
-            minWidth: 760,
-            minHeight: 540,
-            title: "GramBasket Call & Meet",
-            icon: iconPath,
-            backgroundColor: "#1b1c20",
-            autoHideMenuBar: true,
-            webPreferences: {
-              preload: path.join(__dirname, "preload.cjs"),
-              contextIsolation: true,
-              nodeIntegration: false,
-              backgroundThrottling: false,
-            },
-          },
-        };
+        return { action: "allow" };
       }
       if (url.startsWith("http://") || url.startsWith("https://")) {
         shell.openExternal(url);

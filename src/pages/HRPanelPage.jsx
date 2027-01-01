@@ -19,10 +19,17 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
-import EmployeeDetailModal, {
+import {
   formatTimeShort,
   getLiveStatusBadgeStyle,
 } from "../components/EmployeeDetailModal";
+import TeamAttendanceCalendarCard from "../components/TeamAttendanceCalendarCard";
+import {
+  showPlatformAlert,
+  showPlatformConfirm,
+  showPlatformPrompt,
+  showPlatformToast,
+} from "../components/PlatformDialog";
 import {
   decideTicket,
   executivePromoteStaff,
@@ -30,12 +37,15 @@ import {
   hrCreateStaff,
   hrDecideAttendanceRequest,
   hrDecideLeave,
+  hrDecideOptionalHoliday,
   hrDecideProfileRequest,
   hrDispatchOnboarding,
   hrFetchAttendance,
   hrFetchAttendanceRequests,
   hrFetchHolidays,
   hrFetchLeaves,
+  hrFetchOnboardingReviews,
+  hrFetchOptionalHolidays,
   hrFetchPayouts,
   hrFetchProfileRequests,
   hrFetchStaffData,
@@ -45,10 +55,11 @@ import {
   hrReleasePayout,
   hrResendOnboarding,
   hrResetEmployeeMfa,
-  hrSaveHoliday,
+  hrReviewOnboardingSubmission,
   hrSendLeaveToManager,
   hrUpdateStaff,
   replyTicket,
+  saveCompanyHoliday,
   transferTicket,
 } from "../services/api";
 
@@ -153,11 +164,19 @@ function applyAttendanceStatusPreset(prev, nextStatus) {
   };
 }
 
-export default function HRPanelPage({ token, currentProfile, activeSection = "onboarding", lastWsEvent = null }) {
+export default function HRPanelPage({
+  token,
+  currentProfile,
+  activeSection = "onboarding",
+  lastWsEvent = null,
+  onOpenEmployeePage,
+}) {
   const [staff, setStaff] = useState([]);
   const [liveSummary, setLiveSummary] = useState(null);
   const [statusFilter, setStatusFilter] = useState("all");
-  const [detailEmpId, setDetailEmpId] = useState(null);
+  const [onboardingReviews, setOnboardingReviews] = useState([]);
+  const [optHolidayReqs, setOptHolidayReqs] = useState([]);
+  const [rejectDrafts, setRejectDrafts] = useState({});
   const [managers, setManagers] = useState([]);
   const [reportingOptions, setReportingOptions] = useState({
     tls: [],
@@ -192,38 +211,14 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
     email: "",
     personal_email: "",
     phone: "",
-    alternate_phone: "",
-    date_of_birth: "",
-    gender: "",
-    marital_status: "",
-    address: "",
-    emergency_contact: "",
-    blood_group: "",
-    skills: "",
     role: "employee",
     position: "employee",
     department: "Engineering",
-    designation: "Frontend Developer",
     employment_type: "full_time",
-    date_of_joining: new Date().toISOString().slice(0, 10),
-    shift: "day",
-    work_mode: "onsite",
     monthly_salary: "30000",
     assigned_tl_id: "",
-    assigned_deputy_manager_id: "",
     manager_id: "",
-    assigned_hod_id: "",
     assigned_hr_id: "",
-    bank_name: "",
-    bank_account_masked: "",
-    ifsc_code: "",
-    aadhaar_masked: "",
-    pf_applicable: false,
-    pf_number: "",
-    esic_applicable: false,
-    esic_number: "",
-    uan_number: "",
-    pan_masked: "",
   });
   const [savingStaff, setSavingStaff] = useState(false);
   const [staffError, setStaffError] = useState("");
@@ -246,7 +241,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
   });
 
   // Holiday Form
-  const [holForm, setHolForm] = useState({ date: "", name: "" });
+  const [holForm, setHolForm] = useState({ date: "", name: "", holiday_type: "casual", description: "" });
 
   // Leave Send-To-Manager Modal
   const [routeLeaveModal, setRouteLeaveModal] = useState(null);
@@ -312,15 +307,17 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
   const loadData = async () => {
     setLoading(true);
     try {
-      const [staffRes, l, a, ar, h, p, tcks, pr] = await Promise.all([
+      const [staffRes, l, a, ar, h, p, tcks, pr, onbRevs, optHols] = await Promise.all([
         hrFetchStaffData(token, searchQ),
-        hrFetchLeaves(token),
-        hrFetchAttendance(token, attDate),
-        hrFetchAttendanceRequests(token),
-        hrFetchHolidays(token),
-        hrFetchPayouts(token),
+        hrFetchLeaves(token).catch(() => []),
+        hrFetchAttendance(token, attDate).catch(() => []),
+        hrFetchAttendanceRequests(token).catch(() => []),
+        hrFetchHolidays(token).catch(() => []),
+        hrFetchPayouts(token).catch(() => []),
         hrFetchTickets(token).catch(() => []),
         hrFetchProfileRequests(token).catch(() => []),
+        hrFetchOnboardingReviews(token).catch(() => []),
+        hrFetchOptionalHolidays(token).catch(() => []),
       ]);
       setStaff(staffRes.staff);
       setLiveSummary(staffRes.live_summary || null);
@@ -341,10 +338,12 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       setHolidays(h);
       setPayouts(p);
       setTickets(tcks);
+      setOnboardingReviews(onbRevs);
+      setOptHolidayReqs(optHols);
       const firstActive = tcks.find((t) => ["open", "transferred", "in_review"].includes(t.status)) || tcks[0] || null;
       if (tcks.length > 0 && !selectedTicket) setSelectedTicket(firstActive);
     } catch (err) {
-      alert(err.message || "Failed to load HR data.");
+      showPlatformAlert(err.message || "Failed to load HR data.", { title: "Load Error", tone: "error" });
     } finally {
       setLoading(false);
     }
@@ -352,13 +351,15 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
 
   const silentRefreshHrData = async () => {
     try {
-      const [staffRes, l, a, ar, tcks, pr] = await Promise.all([
+      const [staffRes, l, a, ar, tcks, pr, onbRevs, optHols] = await Promise.all([
         hrFetchStaffData(token, searchQ),
         hrFetchLeaves(token),
         hrFetchAttendance(token, attDate),
         hrFetchAttendanceRequests(token),
         hrFetchTickets(token).catch(() => []),
         hrFetchProfileRequests(token).catch(() => []),
+        hrFetchOnboardingReviews(token).catch(() => []),
+        hrFetchOptionalHolidays(token).catch(() => []),
       ]);
       setStaff(staffRes.staff);
       setLiveSummary(staffRes.live_summary || null);
@@ -368,6 +369,8 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       setAttRequests(ar);
       setProfileRequests(pr);
       setTickets(tcks);
+      setOnboardingReviews(onbRevs);
+      setOptHolidayReqs(optHols);
     } catch {
       // ignore silent sync failure
     }
@@ -430,7 +433,11 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
     }
     setSavingStaff(true);
     try {
-      const res = await hrCreateStaff(token, staffForm);
+      const payload = { ...staffForm };
+      if (!String(payload.email || "").trim()) {
+        delete payload.email;
+      }
+      const res = await hrCreateStaff(token, payload);
       const emp = res.employee || res;
       setStaff((prev) => [emp, ...prev]);
       setCreatedBanner({
@@ -448,38 +455,14 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
         email: "",
         personal_email: "",
         phone: "",
-        alternate_phone: "",
-        date_of_birth: "",
-        gender: "",
-        marital_status: "",
-        address: "",
-        emergency_contact: "",
-        blood_group: "",
-        skills: "",
         role: currentProfile?.is_superuser && activeSection === "admin_accounts" ? "hr" : "employee",
         position: "employee",
         department: "Engineering",
-        designation: "Frontend Developer",
         employment_type: "full_time",
-        date_of_joining: new Date().toISOString().slice(0, 10),
-        shift: "day",
-        work_mode: "onsite",
         monthly_salary: "30000",
         assigned_tl_id: "",
-        assigned_deputy_manager_id: "",
         manager_id: "",
-        assigned_hod_id: "",
         assigned_hr_id: "",
-        bank_name: "",
-        bank_account_masked: "",
-        ifsc_code: "",
-        aadhaar_masked: "",
-        pf_applicable: false,
-        pf_number: "",
-        esic_applicable: false,
-        esic_number: "",
-        uan_number: "",
-        pan_masked: "",
       });
     } catch (err) {
       setStaffError(err.message || "Could not onboard employee.");
@@ -489,7 +472,11 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
   };
 
   const handleResendEmail = async (emp) => {
-    if (!confirm(`Generate a new temporary password and send onboarding/SES verification mail to ${emp.email}?`)) return;
+    const ok = await showPlatformConfirm(
+      `Generate a new temporary password and send onboarding/SES verification mail to ${emp.email}?`,
+      { title: "Resend Onboarding Credentials", confirmLabel: "Generate & Send" }
+    );
+    if (!ok) return;
     try {
       const res = await hrResendOnboarding(token, emp.id);
       if (res.employee) {
@@ -504,7 +491,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
         emailError: res.onboarding_email_error || "",
       });
     } catch (err) {
-      alert(err.message || "Could not resend onboarding credentials.");
+      showPlatformAlert(err.message || "Could not resend onboarding credentials.", { title: "Dispatch Error", tone: "error" });
     }
   };
 
@@ -514,14 +501,15 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       if (res.employee) {
         setStaff((prev) => prev.map((m) => (m.id === res.employee.id ? res.employee : m)));
       }
-      alert(
+      await showPlatformAlert(
         res.onboarding_email_status === "sent"
           ? `AWS SES verified! Onboarding mail with credentials has now been sent to ${emp.email}.`
           : res.onboarding_email_error ||
-              "Recipient has not clicked the AWS SES verification email link yet."
+              "Recipient has not clicked the AWS SES verification email link yet.",
+        { title: "Onboarding Email Status", tone: res.onboarding_email_status === "sent" ? "success" : "warning" }
       );
     } catch (err) {
-      alert(err.message);
+      showPlatformAlert(err.message, { title: "Error", tone: "error" });
     }
   };
 
@@ -530,7 +518,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       const updated = await hrUpdateStaff(token, emp.id, { is_active: !emp.is_active });
       setStaff((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
     } catch (err) {
-      alert(err.message);
+      showPlatformAlert(err.message, { title: "Error", tone: "error" });
     }
   };
 
@@ -555,9 +543,9 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
         setStaff((prev) => prev.map((m) => (m.id === res.employee.id ? res.employee : m)));
       }
       setPromoModalEmp(null);
-      if (res.detail) alert(res.detail);
+      if (res.detail) showPlatformToast(res.detail, "success");
     } catch (err) {
-      alert(err.message || "Could not update rank.");
+      showPlatformAlert(err.message || "Could not update rank.", { title: "Update Error", tone: "error" });
     } finally {
       setSavingPromo(false);
     }
@@ -599,18 +587,19 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       const updated = await hrUpdateStaff(token, shiftModalEmp.id, payload);
       setStaff((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
       setShiftModalEmp(null);
-      alert("Shift, Work Mode & Reporting Chain updated.");
+      showPlatformToast("Shift, Work Mode & Reporting Chain updated.", "success");
     } catch (err) {
-      alert(err.message || "Could not update Shift / Reporting Chain.");
+      showPlatformAlert(err.message || "Could not update Shift / Reporting Chain.", { title: "Update Error", tone: "error" });
     } finally {
       setSavingShiftModal(false);
     }
   };
 
   const handleDecideProfileRequest = async (reqObj, decision) => {
-    const note = prompt(
+    const note = await showPlatformPrompt(
       `HR Note for ${decision.toUpperCase()} (${reqObj.employee_name}'s Profile Change):`,
-      decision === "approved" ? "Verified & applied by HR" : "Rejected by HR"
+      decision === "approved" ? "Verified & applied by HR" : "Rejected by HR",
+      { title: "Profile Change Decision", confirmLabel: `Confirm ${decision.toUpperCase()}` }
     );
     if (note === null) return;
     try {
@@ -618,27 +607,81 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       setProfileRequests((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       if (decision === "approved") loadData();
     } catch (err) {
-      alert(err.message || "Could not update profile request.");
+      showPlatformAlert(err.message || "Could not update profile request.", { title: "Error", tone: "error" });
+    }
+  };
+
+  const handleOnboardingVerification = async (emp, decision) => {
+    const selectedFields = rejectDrafts[emp.id]?.fields || ["personal_photo", "education_cert", "address", "banking_kyc"];
+    const note =
+      decision === "approved"
+        ? await showPlatformPrompt(
+            `Approve onboarding profile & documents submitted by ${emp.full_name} (${emp.employee_code})?`,
+            "All onboarding details verified and approved by HR.",
+            { title: "Approve Onboarding", confirmLabel: "Approve" }
+          )
+        : await showPlatformPrompt(
+            `Reason for rejecting ${emp.full_name}'s onboarding details (selected sections: ${selectedFields.map((s) => s.replace(/_/g, " ")).join(", ")}):`,
+            rejectDrafts[emp.id]?.note || "Please review and re-submit the flagged onboarding details.",
+            { title: "Reject Onboarding & Request Re-fill", confirmLabel: "Reject & Notify Employee", multiline: true, required: true }
+          );
+    if (note === null) return;
+    try {
+      const res = await hrReviewOnboardingSubmission(token, emp.id, {
+        status: decision,
+        review_note: note,
+        rejected_fields: decision === "rejected" ? selectedFields : [],
+      });
+      showPlatformToast(res.detail || `Onboarding ${decision}.`, decision === "approved" ? "success" : "info");
+      silentRefreshHrData();
+    } catch (err) {
+      showPlatformAlert(err.message || "Could not process onboarding verification.", { title: "Verification Error", tone: "error" });
+    }
+  };
+
+  const handleOptionalHolidayDecision = async (reqObj, decision) => {
+    const note = await showPlatformPrompt(
+      `${decision === "approved" ? "Approve" : "Reject"} optional holiday "${reqObj.holiday_name}" (${reqObj.holiday_date}) for ${reqObj.employee_name}?`,
+      decision === "approved" ? "Approved by HR" : "Declined by HR",
+      { title: `Optional Holiday ${decision.toUpperCase()}`, confirmLabel: `Confirm ${decision.toUpperCase()}` }
+    );
+    if (note === null) return;
+    try {
+      const updated = await hrDecideOptionalHoliday(token, reqObj.id, decision, note);
+      setOptHolidayReqs((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      showPlatformToast(`Optional holiday ${decision} for ${reqObj.employee_name}.`, "success");
+    } catch (err) {
+      showPlatformAlert(err.message || "Could not update optional holiday.", { title: "Error", tone: "error" });
     }
   };
 
   const handleResetMfa = async (emp) => {
-    if (!confirm(`Reset Google Authenticator MFA for ${emp.full_name} (${emp.employee_code})?`)) return;
+    const ok = await showPlatformConfirm(
+      `Reset Google Authenticator MFA for ${emp.full_name} (${emp.employee_code})?`,
+      { title: "Reset MFA", confirmLabel: "Reset MFA" }
+    );
+    if (!ok) return;
     try {
       const res = await hrResetEmployeeMfa(token, emp.id);
       if (res.employee) {
         setStaff((prev) => prev.map((m) => (m.id === res.employee.id ? res.employee : m)));
       }
-      alert(res.detail || "MFA reset.");
+      showPlatformToast(res.detail || "MFA reset.", "success");
     } catch (err) {
-      alert(err.message);
+      showPlatformAlert(err.message, { title: "MFA Reset Error", tone: "error" });
     }
   };
 
   const handleLeaveDecision = async (leave, decision) => {
-    const note = prompt(
-      `HR Final ${decision.toUpperCase()} Note (${leave.employee_name}):`,
-      decision === "approved" ? "Approved by HR" : "Rejected by HR"
+    const label = decision === "cancelled" ? "Manager Cancel Approved Leave" : `Leave ${decision.toUpperCase()}`;
+    const note = await showPlatformPrompt(
+      `${label} Note (${leave.employee_name}):`,
+      decision === "approved"
+        ? "Approved"
+        : decision === "cancelled"
+        ? "Cancelled by Manager"
+        : "Rejected",
+      { title: label, confirmLabel: "Submit" }
     );
     if (note === null) return;
     try {
@@ -646,7 +689,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       setLeaves((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
       silentRefreshHrData();
     } catch (err) {
-      alert(err.message);
+      showPlatformAlert(err.message, { title: "Leave Action Error", tone: "error" });
     }
   };
 
@@ -659,15 +702,16 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       setRouteLeaveModal(null);
       silentRefreshHrData();
     } catch (err) {
-      alert(err.message);
+      showPlatformAlert(err.message, { title: "Routing Error", tone: "error" });
     }
   };
 
   const handleOtDecision = async (rec, approved) => {
     const otInput = approved
-      ? prompt(
+      ? await showPlatformPrompt(
           `Approve OT hours for ${rec.employee_name} on ${rec.date} (Candidate: ${rec.overtime_candidate_hours}h):`,
-          String(rec.overtime_candidate_hours || "1.00")
+          String(rec.overtime_candidate_hours || "1.00"),
+          { title: "Approve Overtime", confirmLabel: "Approve OT", required: true }
         )
       : "0";
     if (otInput === null) return;
@@ -679,7 +723,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       });
       setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
     } catch (err) {
-      alert(err.message || "Could not update OT.");
+      showPlatformAlert(err.message || "Could not update OT.", { title: "OT Error", tone: "error" });
     }
   };
 
@@ -692,7 +736,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       setSelectedTicket(updated);
       setTicketReply("");
     } catch (err) {
-      alert(err.message);
+      showPlatformAlert(err.message, { title: "Reply Error", tone: "error" });
     }
   };
 
@@ -710,14 +754,15 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       setTransferModal(null);
       setTransferNote("");
     } catch (err) {
-      alert(err.message || "Transfer failed.");
+      showPlatformAlert(err.message || "Transfer failed.", { title: "Transfer Error", tone: "error" });
     }
   };
 
   const handleHrTicketDecision = async (ticket, decision) => {
-    const note = prompt(
+    const note = await showPlatformPrompt(
       `Confirm ${decision.toUpperCase()} for ${ticket.ticket_number} (${ticket.employee_name}):`,
-      decision === "approved" || decision === "resolved" ? "Approved & resolved by HR" : "Rejected by HR"
+      decision === "approved" || decision === "resolved" ? "Approved & resolved by HR" : "Rejected by HR",
+      { title: `Ticket ${decision.toUpperCase()}`, confirmLabel: `Confirm ${decision.toUpperCase()}` }
     );
     if (note === null) return;
     try {
@@ -736,7 +781,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       });
       silentRefreshHrData();
     } catch (err) {
-      alert(err.message || "Could not finalize ticket.");
+      showPlatformAlert(err.message || "Could not finalize ticket.", { title: "Ticket Error", tone: "error" });
     }
   };
 
@@ -752,11 +797,11 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       };
       if (markForm.status === "on_leave") {
         if (!markForm.leave_type) {
-          alert("Please select which Leave Type to deduct.");
+          showPlatformAlert("Please select which Leave Type to deduct.", { title: "Leave Type Required", tone: "warning" });
           return;
         }
         if (!markForm.leave_reason || markForm.leave_reason.trim().length < 3) {
-          alert("Please enter the Leave Purpose / Reason.");
+          showPlatformAlert("Please enter the Leave Purpose / Reason.", { title: "Reason Required", tone: "warning" });
           return;
         }
         payload.leave_type = markForm.leave_type;
@@ -773,14 +818,15 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       setMarkModal(false);
       silentRefreshHrData();
     } catch (err) {
-      alert(err.message);
+      showPlatformAlert(err.message, { title: "Attendance Error", tone: "error" });
     }
   };
 
   const handleAttRequestDecision = async (reqItem, decision) => {
-    const note = prompt(
+    const note = await showPlatformPrompt(
       `Note for ${decision.toUpperCase()} (${reqItem.employee_name} on ${reqItem.date}):`,
-      decision === "approved" ? "Approved by HR" : "Rejected"
+      decision === "approved" ? "Approved by HR" : "Rejected",
+      { title: "Attendance Request Decision", confirmLabel: `Confirm ${decision.toUpperCase()}` }
     );
     if (note === null) return;
     try {
@@ -788,18 +834,19 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       setAttRequests((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       if (decision === "approved") loadData();
     } catch (err) {
-      alert(err.message);
+      showPlatformAlert(err.message, { title: "Error", tone: "error" });
     }
   };
 
   const handleAddHoliday = async (e) => {
     e.preventDefault();
     try {
-      const created = await hrSaveHoliday(token, holForm);
+      const created = await saveCompanyHoliday(token, holForm);
       setHolidays((prev) => [...prev.filter((h) => h.id !== created.id), created]);
-      setHolForm({ date: "", name: "" });
+      setHolForm({ date: "", name: "", holiday_type: "casual", description: "" });
+      showPlatformToast("Holiday published to company calendar.", "success");
     } catch (err) {
-      alert(err.message);
+      showPlatformAlert(err.message, { title: "Holiday Error", tone: "error" });
     }
   };
 
@@ -811,7 +858,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       setPayouts((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
       setPayoutModal(false);
     } catch (err) {
-      alert(err.message || "Could not release payout.");
+      showPlatformAlert(err.message || "Could not release payout.", { title: "Payout Error", tone: "error" });
     } finally {
       setReleasingPayout(false);
     }
@@ -837,10 +884,17 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
       : staff;
 
   const isSuperuserCaller = Boolean(currentProfile?.is_superuser);
+  const isManagerRoleCaller = Boolean(currentProfile?.effective_role === "manager");
   const isHrSupervisorOrExec = Boolean(
     isSuperuserCaller ||
       currentProfile?.is_high_level ||
       currentProfile?.hr_tier === "hr_supervisor"
+  );
+  const isFinalManagerCaller = Boolean(
+    isSuperuserCaller ||
+      currentProfile?.is_high_level ||
+      currentProfile?.position === "manager" ||
+      currentProfile?.position === "department_head"
   );
   const canEditTarget = (emp) => {
     const protectedTarget =
@@ -937,11 +991,11 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
                   <UserPlus className="w-4 h-4 text-brand-600" />
                   {activeSection === "admin_accounts"
-                    ? "Super Admin: C-Suite / Leadership / HR Access"
-                    : "Employee & Leadership Onboarding"}
+                    ? "C-Suite / HR / Manager Onboarding"
+                    : "Employee Onboarding"}
                 </h2>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Auto-generates Employee ID (<strong>{codePreview}</strong>). In AWS SES Sandbox, sends SES verification email first and dispatches onboarding credentials automatically once clicked.
+                  Auto-generates Employee ID (<strong>{codePreview}</strong>) &amp; dispatches credentials to Personal Mail from <strong>onboarding@grambasket.in</strong> (Reply-To: Assigned HR).
                 </p>
               </div>
             </div>
@@ -965,7 +1019,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 />
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Personal Email (Receives Credentials) *</label>
+                <label className="block font-bold text-slate-700 mb-1">Personal Mail (Receives ID &amp; Password) *</label>
                 <input
                   type="email"
                   required
@@ -976,15 +1030,19 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 />
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Official Email (Work Login) *</label>
-                <input
-                  type="email"
-                  required
-                  value={staffForm.email}
-                  onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
-                  placeholder="ravi@grambasket.in"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
+                <label className="block font-bold text-slate-700 mb-1">Official Mail (Auto-Generated)</label>
+                <div className="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50/70 text-indigo-800 font-mono font-bold text-[11px] flex items-center justify-between gap-2">
+                  <span>
+                    {staffForm.employment_type === "intern"
+                      ? "gbt1xxx@grambasket.in"
+                      : staffForm.employment_type === "contract"
+                      ? "gbt3xxx@grambasket.in"
+                      : "gbt2xxx@grambasket.in"}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-white text-indigo-700 text-[9px] font-extrabold uppercase border border-indigo-200">
+                    Auto ID
+                  </span>
+                </div>
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Mobile Number *</label>
@@ -998,71 +1056,18 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 />
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Alternate Mobile</label>
+                <label className="block font-bold text-slate-700 mb-1">Salary (₹ / Month) *</label>
                 <input
-                  type="tel"
-                  value={staffForm.alternate_phone}
-                  onChange={(e) => setStaffForm({ ...staffForm, alternate_phone: e.target.value })}
-                  placeholder="Secondary mobile"
+                  type="number"
+                  min={0}
+                  required
+                  value={staffForm.monthly_salary}
+                  onChange={(e) => setStaffForm({ ...staffForm, monthly_salary: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
                 />
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Date of Birth</label>
-                <input
-                  type="date"
-                  value={staffForm.date_of_birth}
-                  onChange={(e) => setStaffForm({ ...staffForm, date_of_birth: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Gender</label>
-                <select
-                  value={staffForm.gender}
-                  onChange={(e) => setStaffForm({ ...staffForm, gender: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                >
-                  <option value="">Select</option>
-                  <option value="Male">Male</option>
-                  <option value="Female">Female</option>
-                  <option value="Other">Other</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Blood Group</label>
-                <input
-                  type="text"
-                  value={staffForm.blood_group}
-                  onChange={(e) => setStaffForm({ ...staffForm, blood_group: e.target.value })}
-                  placeholder="O+, A+, B+"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Position Level *</label>
-                <select
-                  value={staffForm.position}
-                  onChange={(e) => {
-                    const pos = e.target.value;
-                    setStaffForm({ ...staffForm, position: pos, role: deriveRoleFromPosition(pos) });
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
-                >
-                  {POSITIONS.filter((p) => {
-                    if (isSuperuserCaller) return true;
-                    if (EXECUTIVE_POSITIONS.has(p.value) || p.value === "hr_supervisor") return false;
-                    if (HR_POSITIONS.has(p.value)) return isHrSupervisorOrExec;
-                    return true;
-                  }).map((p) => (
-                    <option key={p.value} value={p.value}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Employment Type *</label>
+                <label className="block font-bold text-slate-700 mb-1">Employee Type *</label>
                 <select
                   value={staffForm.employment_type}
                   onChange={(e) => setStaffForm({ ...staffForm, employment_type: e.target.value })}
@@ -1074,26 +1079,29 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 </select>
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Employee Designation *</label>
-                <input
-                  type="text"
-                  list="gbt-designations"
-                  required
-                  value={staffForm.designation}
-                  onChange={(e) => setStaffForm({ ...staffForm, designation: e.target.value })}
-                  placeholder="Frontend Developer"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-                <datalist id="gbt-designations">
-                  <option value="Frontend Developer" />
-                  <option value="Full Stack Developer" />
-                  <option value="Backend Developer" />
-                  <option value="Team Lead" />
-                  <option value="Project Lead" />
-                  <option value="Engineering Manager" />
-                  <option value="Mentor" />
-                  <option value="HR Manager" />
-                </datalist>
+                <label className="block font-bold text-slate-700 mb-1">Position *</label>
+                <select
+                  value={staffForm.position}
+                  onChange={(e) => {
+                    const pos = e.target.value;
+                    setStaffForm({ ...staffForm, position: pos, role: deriveRoleFromPosition(pos) });
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                >
+                  {POSITIONS.filter((p) => {
+                    if (isSuperuserCaller) return true;
+                    if (EXECUTIVE_POSITIONS.has(p.value) || p.value === "hr_supervisor") return false;
+                    if (isManagerRoleCaller) {
+                      return !HR_POSITIONS.has(p.value) && p.value !== "manager" && p.value !== "department_head";
+                    }
+                    if (HR_POSITIONS.has(p.value)) return isHrSupervisorOrExec;
+                    return true;
+                  }).map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Department *</label>
@@ -1102,250 +1110,64 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                   required
                   value={staffForm.department}
                   onChange={(e) => setStaffForm({ ...staffForm, department: e.target.value })}
+                  placeholder="Engineering / Operations / HR"
                   className="w-full px-3 py-2 rounded-xl border border-slate-300"
                 />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Assign Team Leader (TL)</label>
-                <select
-                  value={staffForm.assigned_tl_id}
-                  onChange={(e) => setStaffForm({ ...staffForm, assigned_tl_id: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                >
-                  <option value="">Select Team Leader (Optional)</option>
-                  {(reportingOptions.tls || []).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.full_name} ({m.position_label})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Assign Deputy Manager</label>
-                <select
-                  value={staffForm.assigned_deputy_manager_id}
-                  onChange={(e) =>
-                    setStaffForm({ ...staffForm, assigned_deputy_manager_id: e.target.value })
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                >
-                  <option value="">Select Deputy Manager (Optional)</option>
-                  {(reportingOptions.deputy_managers || []).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.full_name} ({m.position_label})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Assign Manager</label>
-                <select
-                  value={staffForm.manager_id}
-                  onChange={(e) => setStaffForm({ ...staffForm, manager_id: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
-                >
-                  <option value="">None / Operations Head</option>
-                  {managers.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.full_name} ({m.position_label})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Assign Dedicated HR *</label>
-                <select
-                  value={staffForm.assigned_hr_id}
-                  onChange={(e) => setStaffForm({ ...staffForm, assigned_hr_id: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
-                >
-                  <option value="">Auto / Self HR Desk</option>
-                  {(reportingOptions.hrs || []).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.full_name} ({m.position_label})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Monthly Salary / Stipend (₹) *</label>
-                <input
-                  type="number"
-                  min={0}
-                  required
-                  value={staffForm.monthly_salary}
-                  onChange={(e) => setStaffForm({ ...staffForm, monthly_salary: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Joining Date *</label>
-                <input
-                  type="date"
-                  required
-                  value={staffForm.date_of_joining}
-                  onChange={(e) => setStaffForm({ ...staffForm, date_of_joining: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Employee Shift *</label>
-                <select
-                  value={staffForm.shift}
-                  onChange={(e) => setStaffForm({ ...staffForm, shift: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
-                >
-                  <option value="day">Regular Shift (9:00 AM – 6:00 PM)</option>
-                  <option value="evening">Evening Shift (5:00 PM – 1:00 AM)</option>
-                  <option value="night">Night Shift (1:00 AM – 9:00 AM)</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Work Mode (HR Controlled) *</label>
-                <select
-                  value={staffForm.work_mode}
-                  onChange={(e) => setStaffForm({ ...staffForm, work_mode: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
-                >
-                  <option value="onsite">On-Site (Strict Office)</option>
-                  <option value="hybrid">Hybrid Mode</option>
-                  <option value="remote">Work From Home (WFH)</option>
-                </select>
-              </div>
-
-              {isSuperuserCaller && (
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Portal Access Tier (Super Admin)</label>
-                  <select
-                    value={staffForm.role}
-                    onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-bold"
-                  >
-                    <option value="employee">Employee</option>
-                    <option value="manager">Manager / TL / Dept Head</option>
-                    <option value="hr">HR Manager</option>
-                    <option value="executive">Executive Leadership (CEO/CFO/COO/Founder)</option>
-                    <option value="admin">Super Admin (Full Control)</option>
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Employee ID Preview</label>
-                <div className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-mono font-bold text-brand-700">
-                  {codePreview}
-                </div>
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block font-bold text-slate-700 mb-1">Key Skills / Tech Stack</label>
-                <input
-                  type="text"
-                  value={staffForm.skills}
-                  onChange={(e) => setStaffForm({ ...staffForm, skills: e.target.value })}
-                  placeholder="React, Python, Operations..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block font-bold text-slate-700 mb-1">Present Address</label>
-                <input
-                  type="text"
-                  value={staffForm.address}
-                  onChange={(e) => setStaffForm({ ...staffForm, address: e.target.value })}
-                  placeholder="Street, City, State, PIN"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Bank Name</label>
-                <input
-                  type="text"
-                  value={staffForm.bank_name}
-                  onChange={(e) => setStaffForm({ ...staffForm, bank_name: e.target.value })}
-                  placeholder="HDFC / SBI"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Bank Account / IFSC</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={staffForm.bank_account_masked}
-                    onChange={(e) => setStaffForm({ ...staffForm, bank_account_masked: e.target.value })}
-                    placeholder="Account No."
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
-                  />
-                  <input
-                    type="text"
-                    value={staffForm.ifsc_code}
-                    onChange={(e) => setStaffForm({ ...staffForm, ifsc_code: e.target.value.toUpperCase() })}
-                    placeholder="IFSC"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">PAN &amp; Aadhaar (Masked)</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={staffForm.pan_masked}
-                    onChange={(e) => setStaffForm({ ...staffForm, pan_masked: e.target.value.toUpperCase() })}
-                    placeholder="PAN"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
-                  />
-                  <input
-                    type="text"
-                    value={staffForm.aadhaar_masked}
-                    onChange={(e) => setStaffForm({ ...staffForm, aadhaar_masked: e.target.value })}
-                    placeholder="Aadhaar Last 4"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono"
-                  />
-                </div>
               </div>
             </div>
 
-            {/* PF & ESIC Applicability */}
+            {/* Team Reporting Assignment: HR, Manager, and TL */}
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-              <div className="font-bold text-slate-800">Statutory Compliance (PF &amp; ESIC)</div>
-              <div className="grid sm:grid-cols-2 gap-3">
-                <label className="inline-flex items-center gap-2 font-semibold text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={staffForm.pf_applicable}
-                    onChange={(e) => setStaffForm({ ...staffForm, pf_applicable: e.target.checked })}
-                    className="rounded border-slate-300 text-brand-600"
-                  />
-                  PF Applicable (12% Basic)
-                </label>
-                <label className="inline-flex items-center gap-2 font-semibold text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={staffForm.esic_applicable}
-                    onChange={(e) => setStaffForm({ ...staffForm, esic_applicable: e.target.checked })}
-                    className="rounded border-slate-300 text-brand-600"
-                  />
-                  ESIC Applicable (0.75% Emp / 3.25% Er)
-                </label>
-                {staffForm.pf_applicable && (
-                  <input
-                    type="text"
-                    placeholder="PF Account / UAN Number"
-                    value={staffForm.pf_number}
-                    onChange={(e) => setStaffForm({ ...staffForm, pf_number: e.target.value })}
-                    className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white"
-                  />
-                )}
-                {staffForm.esic_applicable && (
-                  <input
-                    type="text"
-                    placeholder="ESIC IP Number"
-                    value={staffForm.esic_number}
-                    onChange={(e) => setStaffForm({ ...staffForm, esic_number: e.target.value })}
-                    className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white"
-                  />
-                )}
+              <div className="font-bold text-slate-800">Team Assignment (HR, Manager &amp; TL)</div>
+              <div className="grid sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Assigned HR *</label>
+                  <select
+                    value={staffForm.assigned_hr_id}
+                    onChange={(e) => setStaffForm({ ...staffForm, assigned_hr_id: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
+                  >
+                    <option value="">Auto / Self HR Desk</option>
+                    {(reportingOptions.hrs || []).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.full_name} ({m.position_label})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Assigned Manager</label>
+                  <select
+                    value={staffForm.manager_id}
+                    onChange={(e) => setStaffForm({ ...staffForm, manager_id: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                  >
+                    <option value="">None / Operations Head</option>
+                    {managers.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.full_name} ({m.position_label})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Assigned TL</label>
+                  <select
+                    value={staffForm.assigned_tl_id}
+                    onChange={(e) => setStaffForm({ ...staffForm, assigned_tl_id: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white"
+                  >
+                    <option value="">Select Team Leader (Optional)</option>
+                    {(reportingOptions.tls || []).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.full_name} ({m.position_label})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Employee ID Preview: <strong className="font-mono text-brand-700">{codePreview}</strong> • Employee will complete personal, education, bank &amp; document details upon first login.
               </div>
             </div>
 
@@ -1356,7 +1178,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 className="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold inline-flex items-center gap-2 shadow-sm disabled:opacity-60"
               >
                 {savingStaff ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                Generate Credentials &amp; Onboard
+                Generate Credentials &amp; Send Onboarding Mail
               </button>
             </div>
           </form>
@@ -1422,6 +1244,185 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 </div>
               ))}
             </div>
+          </div>
+
+          {/* Pending Onboarding Submissions Queue (HR Verification: Approve / Reject) */}
+          <div className="lg:col-span-12 bg-white rounded-2xl border border-slate-200 p-5 shadow-card space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                  <UserCheck className="w-4 h-4 text-brand-600" />
+                  Submitted Onboarding Details — HR Verification Queue ({onboardingReviews.length})
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Review full employee-submitted details (photo, education certificate, address, bank/KYC) and Approve or Reject sections for re-filling.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={silentRefreshHrData}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 font-bold inline-flex items-center gap-1"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Refresh Queue
+              </button>
+            </div>
+
+            {onboardingReviews.length === 0 ? (
+              <div className="py-6 text-center text-slate-400">
+                No onboarding submissions awaiting HR verification right now.
+              </div>
+            ) : (
+              <div className="grid md:grid-cols-2 gap-4">
+                {onboardingReviews.map((sub) => {
+                  const edu = sub.education_details || {};
+                  const checkedFields = rejectDrafts[sub.id]?.fields || [
+                    "personal_photo",
+                    "education_cert",
+                    "address",
+                    "banking_kyc",
+                  ];
+                  const toggleField = (k) => {
+                    const next = checkedFields.includes(k)
+                      ? checkedFields.filter((x) => x !== k)
+                      : [...checkedFields, k];
+                    setRejectDrafts((prev) => ({
+                      ...prev,
+                      [sub.id]: { ...(prev[sub.id] || {}), fields: next },
+                    }));
+                  };
+                  return (
+                    <div
+                      key={sub.id}
+                      className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {sub.avatar_url ? (
+                            <img
+                              src={sub.avatar_url}
+                              alt={sub.full_name}
+                              className="w-12 h-14 rounded-xl avatar-hq border border-slate-200 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-12 h-14 rounded-xl bg-brand-600 text-white font-extrabold flex items-center justify-center shrink-0">
+                              {(sub.full_name || "GB").slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="font-extrabold text-sm text-slate-900 truncate">
+                              {sub.full_name}{" "}
+                              <span className="font-mono text-brand-700 text-xs">
+                                ({sub.employee_code})
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {sub.position_label} • {sub.department} • {sub.phone}
+                            </div>
+                            <div className="mt-1 flex flex-wrap gap-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                  sub.onboarding_review_status === "rejected"
+                                    ? "bg-rose-100 text-rose-800"
+                                    : "bg-amber-100 text-amber-800"
+                                }`}
+                              >
+                                {sub.onboarding_review_status_label || sub.onboarding_review_status}
+                              </span>
+                              {onOpenEmployeePage && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenEmployeePage(sub.id)}
+                                  className="px-2 py-0.5 rounded-full bg-white border border-slate-300 text-brand-700 font-bold text-[10px] hover:border-brand-500"
+                                >
+                                  Open Full Page →
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-[11px] bg-white rounded-xl border border-slate-200 p-3">
+                        <div>
+                          <strong>DOB / Blood:</strong> {sub.date_of_birth || "—"} • {sub.blood_group || "—"}
+                        </div>
+                        <div>
+                          <strong>Alt / Emerg:</strong> {sub.alternate_phone || "—"}
+                        </div>
+                        <div>
+                          <strong>Education:</strong> {edu.course || "—"} ({edu.specialization || "—"}) • {edu.passing_year || "—"}
+                        </div>
+                        <div>
+                          <strong>Certificate:</strong>{" "}
+                          {sub.certificate_url ? (
+                            <a
+                              href={sub.certificate_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-brand-600 font-bold underline"
+                            >
+                              View Document
+                            </a>
+                          ) : (
+                            "—"
+                          )}
+                        </div>
+                        <div className="col-span-2 truncate">
+                          <strong>Address:</strong> {sub.present_address || sub.address || "—"}
+                        </div>
+                        <div className="col-span-2">
+                          <strong>Bank / KYC:</strong> {sub.bank_name || "—"} • {sub.bank_account_masked || "—"} ({sub.ifsc_code || "—"}) • PAN: {sub.pan_masked || "—"} • Aadhaar: {sub.aadhaar_masked || "—"}
+                        </div>
+                      </div>
+
+                      {sub.onboarding_review_status === "pending_hr" ? (
+                        <div className="space-y-2 pt-1">
+                          <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                            <span className="font-bold text-slate-600">Sections to flag if rejecting:</span>
+                            {[
+                              { id: "personal_photo", label: "Personal/Photo" },
+                              { id: "education_cert", label: "Education/Cert" },
+                              { id: "address", label: "Address" },
+                              { id: "banking_kyc", label: "Bank & KYC" },
+                              { id: "skills_experience", label: "Skills/Exp" },
+                            ].map((sec) => (
+                              <label key={sec.id} className="inline-flex items-center gap-1 font-semibold text-slate-700 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={checkedFields.includes(sec.id)}
+                                  onChange={() => toggleField(sec.id)}
+                                />
+                                {sec.label}
+                              </label>
+                            ))}
+                          </div>
+                          <div className="flex flex-wrap gap-2 justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleOnboardingVerification(sub, "rejected")}
+                              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1"
+                            >
+                              <X className="w-3.5 h-3.5" /> Reject (Re-fill Needed)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOnboardingVerification(sub, "approved")}
+                              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1"
+                            >
+                              <Check className="w-3.5 h-3.5" /> Approve Details
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="text-[11px] text-rose-700 font-semibold">
+                          Awaiting employee re-submission ({sub.onboarding_review_note}).
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       ) : activeSection === "staff" ? (() => {
@@ -1527,7 +1528,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                   <button
                     key={emp.id}
                     type="button"
-                    onClick={() => setDetailEmpId(emp.id)}
+                    onClick={() => onOpenEmployeePage?.(emp.id)}
                     className="w-full text-left bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-brand-400 dark:hover:border-brand-500 p-4 shadow-card hover:shadow-md transition flex flex-col justify-between gap-3.5 group"
                   >
                     {/* Top: Profile Image, Name, Employee ID & Live Status */}
@@ -1682,7 +1683,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
               ))}
             </div>
             <div className="text-[11px] text-slate-500 font-semibold">
-              Sending a leave to Manager / TL moves it out of HR to that Manager / TL directly.
+              Hierarchy: HR / TL / Deputy Manager → Manager (Final). Once approved by Manager, HR &amp; others cannot cancel.
             </div>
           </div>
           <div className="bg-white rounded-2xl border border-slate-200 shadow-card overflow-x-auto">
@@ -1733,16 +1734,38 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                       )}
                       <div className="text-[11px] text-slate-600 mt-1 max-w-xs">{l.reason}</div>
                     </td>
-                    <td className="py-3 px-4 max-w-xs">
+                    <td className="py-3 px-4 max-w-xs space-y-1">
                       <div className="font-bold text-indigo-700">{l.workflow_stage_label}</div>
-                      {l.assigned_manager_name && (
-                        <div className="text-[11px] text-slate-500">
-                          Mgr: {l.assigned_manager_name}
+                      {l.hierarchy_chain && (
+                        <div className="text-[10px] text-slate-500">
+                          {[
+                            l.hierarchy_chain.hr?.name && `HR: ${l.hierarchy_chain.hr.name}`,
+                            l.hierarchy_chain.tl?.name && `TL: ${l.hierarchy_chain.tl.name}`,
+                            l.hierarchy_chain.deputy_manager?.name && `Dep: ${l.hierarchy_chain.deputy_manager.name}`,
+                            l.hierarchy_chain.manager?.name && `Mgr: ${l.hierarchy_chain.manager.name}`,
+                          ]
+                            .filter(Boolean)
+                            .join(" → ")}
+                        </div>
+                      )}
+                      {l.hr_comment && (
+                        <div className="text-[11px] bg-slate-50 border border-slate-200 px-2 py-0.5 rounded">
+                          <strong>HR ({l.hr_decision?.toUpperCase()}):</strong> {l.hr_comment}
+                        </div>
+                      )}
+                      {l.tl_comment && (
+                        <div className="text-[11px] bg-slate-50 border border-slate-200 px-2 py-0.5 rounded">
+                          <strong>TL ({l.tl_decision?.toUpperCase()}):</strong> {l.tl_comment}
+                        </div>
+                      )}
+                      {l.deputy_comment && (
+                        <div className="text-[11px] bg-slate-50 border border-slate-200 px-2 py-0.5 rounded">
+                          <strong>Deputy ({l.deputy_decision?.toUpperCase()}):</strong> {l.deputy_comment}
                         </div>
                       )}
                       {l.manager_comment && (
-                        <div className="text-[11px] bg-slate-50 border border-slate-200 px-2 py-1 rounded mt-1">
-                          <strong>{l.manager_decision?.toUpperCase()}:</strong> {l.manager_comment}
+                        <div className="text-[11px] bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
+                          <strong>Manager Final ({l.manager_decision?.toUpperCase()}):</strong> {l.manager_comment}
                         </div>
                       )}
                     </td>
@@ -1753,14 +1776,21 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                             ? "bg-emerald-50 text-emerald-700"
                             : l.status === "rejected"
                             ? "bg-rose-50 text-rose-700"
+                            : l.status === "cancelled"
+                            ? "bg-slate-200 text-slate-700"
                             : "bg-amber-50 text-amber-700"
                         }`}
                       >
                         {l.status}
                       </span>
+                      {l.locked_by_manager && (
+                        <div className="text-[10px] font-bold text-indigo-700 mt-1">
+                          Locked (Manager Approved)
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-right space-x-1 whitespace-nowrap">
-                      {l.status === "pending" && (
+                      {l.status === "pending" && !l.locked_by_manager ? (
                         <>
                           {l.workflow_stage === "hr_pending" && (
                             <button
@@ -1773,7 +1803,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                               }}
                               className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold"
                             >
-                              Send to Manager / TL
+                              Assign Manager
                             </button>
                           )}
                           <button
@@ -1791,7 +1821,25 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                             <X className="w-3 h-3" /> Reject
                           </button>
                         </>
-                      )}
+                      ) : l.status === "approved" && isFinalManagerCaller ? (
+                        l.is_past_leave ? (
+                          <span className="text-[10px] font-bold text-slate-400">
+                            Past Leave (Locked)
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleLeaveDecision(l, "cancelled")}
+                            className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold"
+                          >
+                            Cancel Leave
+                          </button>
+                        )
+                      ) : l.locked_by_manager ? (
+                        <span className="text-[10px] font-bold text-slate-400">
+                          Manager Final
+                        </span>
+                      ) : null}
                     </td>
                   </tr>
                 ))
@@ -1825,6 +1873,14 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
 
         return (
         <div className="space-y-5">
+          {/* Interactive Organization & Team Monthly Attendance Calendar */}
+          <TeamAttendanceCalendarCard
+            token={token}
+            title="Organization Attendance Calendar"
+            subtitle="Inspect monthly attendance, casual & approved optional holidays, leaves, and OT for every employee."
+            onSelectEmployeePage={onOpenEmployeePage}
+          />
+
           {/* Unified Attendance & OT KPI Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <div className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-card">
@@ -2104,7 +2160,7 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
           {/* Company Holidays Manager */}
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-card space-y-3 text-xs">
             <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-              <CalendarPlus className="w-4 h-4 text-brand-600" /> Company Holidays Calendar
+              <CalendarPlus className="w-4 h-4 text-brand-600" /> Company Holidays Calendar (Casual &amp; Optional)
             </h3>
             <form onSubmit={handleAddHoliday} className="flex flex-wrap gap-2">
               <input
@@ -2122,6 +2178,14 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
                 placeholder="Holiday Name (e.g. Sankranti / Republic Day)"
                 className="px-3 py-1.5 rounded-xl border border-slate-300 flex-1 min-w-[200px]"
               />
+              <select
+                value={holForm.holiday_type}
+                onChange={(e) => setHolForm({ ...holForm, holiday_type: e.target.value })}
+                className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white font-semibold"
+              >
+                <option value="casual">Casual Holiday (All Staff)</option>
+                <option value="optional">Optional Holiday (HR Approval)</option>
+              </select>
               <button type="submit" className="px-4 py-1.5 rounded-xl bg-slate-900 dark:bg-brand-600 dark:hover:bg-brand-700 text-white font-bold">
                 Add Holiday
               </button>
@@ -2130,12 +2194,83 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
               {holidays.map((h) => (
                 <span
                   key={h.id}
-                  className="px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 font-semibold"
+                  className={`px-3 py-1 rounded-full border font-semibold ${
+                    h.is_optional || h.holiday_type === "optional"
+                      ? "bg-purple-50 border-purple-200 text-purple-800"
+                      : "bg-indigo-50 border-indigo-200 text-indigo-800"
+                  }`}
                 >
-                  {h.date} — {h.name}
+                  {h.date} — {h.name} ({h.is_optional || h.holiday_type === "optional" ? "Optional" : "Casual"})
                 </span>
               ))}
             </div>
+          </div>
+
+          {/* Optional Holiday HR Approval Queue */}
+          <div className="bg-white rounded-2xl border border-purple-200 shadow-card overflow-x-auto">
+            <div className="px-4 py-3 border-b border-purple-100 flex items-center justify-between">
+              <div className="font-extrabold text-sm text-slate-900">
+                Optional Holiday Requests ({optHolidayReqs.length})
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Marked as holiday only for employees whose optional request is approved by HR
+              </span>
+            </div>
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[11px]">
+                  <th className="py-2.5 px-4">Employee</th>
+                  <th className="py-2.5 px-4">Optional Holiday</th>
+                  <th className="py-2.5 px-4">Reason</th>
+                  <th className="py-2.5 px-4">Status</th>
+                  <th className="py-2.5 px-4 text-right">HR Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {optHolidayReqs.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-5 text-center text-slate-400">
+                      No optional holiday requests yet.
+                    </td>
+                  </tr>
+                ) : (
+                  optHolidayReqs.map((oh) => (
+                    <tr key={oh.id}>
+                      <td className="py-2.5 px-4">
+                        <div className="font-bold text-slate-900">{oh.employee_name}</div>
+                        <div className="text-[10px] text-slate-400">{oh.employee_code}</div>
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <div className="font-bold text-purple-800">{oh.holiday_name}</div>
+                        <div className="font-mono text-[10px] text-slate-500">{oh.holiday_date}</div>
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600">{oh.reason || "—"}</td>
+                      <td className="py-2.5 px-4 uppercase font-bold">{oh.status}</td>
+                      <td className="py-2.5 px-4 text-right space-x-1">
+                        {oh.status === "pending" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleOptionalHolidayDecision(oh, "approved")}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOptionalHolidayDecision(oh, "rejected")}
+                              className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold"
+                            >
+                              Reject
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
         );
@@ -3474,16 +3609,6 @@ export default function HRPanelPage({ token, currentProfile, activeSection = "on
             </div>
           </form>
         </div>
-      )}
-      {/* Employee Full Details & Live Status Modal */}
-      {detailEmpId && (
-        <EmployeeDetailModal
-          token={token}
-          employeeId={detailEmpId}
-          onClose={() => setDetailEmpId(null)}
-          onEmployeeUpdated={() => loadData()}
-          onOpenShiftChain={(emp) => openShiftWorkModeModal(emp)}
-        />
       )}
     </div>
   );
